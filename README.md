@@ -1,5 +1,9 @@
 # Volleyframe
 
+**Live demo: <https://bauer-san.github.io/volleyframe/>** (GitHub Pages; URL options go after `#`, for example
+<https://bauer-san.github.io/volleyframe/#seed-1&men>). The site is served over HTTPS, so the MQTT broker must be
+`wss://`.
+
 Synthetic 6-on-6 indoor volleyball with two referees, two line judges and four configurable cameras, rendered in the
 browser. It
 produces ground truth for multi-view player and referee tracking in two ways:
