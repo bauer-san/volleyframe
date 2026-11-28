@@ -1,0 +1,2052 @@
+<!doctype html>
+<!-- SPDX-FileCopyrightText: 2026 Ethos Engineering LLC
+     SPDX-License-Identifier: Apache-2.0 -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!--ARTIFACT-START-->
+<title>Volleyframe</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: broadcast production switcher. Program monitor dominates the left, four live camera returns underneath, camera control desk on the right. */
+:root {
+  color-scheme: dark;
+  --bg: #10151c;
+  --panel: #161d26;
+  --panel-2: #1d2631;
+  --well: #0a0e13;
+  --line: #2a3542;
+  --fg: #e4ebf2;
+  --muted: #8796a8;
+  --accent: #f2b632;      /* volleyball yellow: interactive controls */
+  --accent-ink: #1d1503;
+  --tally: #e5383b;       /* program tally red: the live camera */
+  --home: #d0273f;
+  --away: #eef0f3;
+  --ok: #4cc38a;
+  --ax-x: #ec6a5e;
+  --ax-y: #6cc070;
+  --ax-z: #5e9ff0;
+  --font-display: "Barlow Condensed", "Arial Narrow", "Roboto Condensed", sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 14px/1.4 var(--font-body);
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 12px;
+}
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.app { height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 12px; min-height: 0; }
+
+/* ---------- top bar ---------- */
+.topbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 28px; }
+.brand { display: flex; align-items: baseline; gap: 10px; }
+.brand h1 { margin: 0; font: 700 26px/1 var(--font-display); letter-spacing: 0.02em; text-transform: uppercase; }
+.brand span { font: 500 12px var(--font-mono); color: var(--muted); letter-spacing: 0.06em; }
+.stats { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 22px; }
+.stat { display: grid; gap: 1px; }
+.stat b { font: 600 22px/1 var(--font-display); font-variant-numeric: tabular-nums; }
+.stat small { font: 500 10px var(--font-mono); color: var(--muted); letter-spacing: 0.1em; text-transform: uppercase; }
+.stat.team b::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
+.stat.home b::before { background: var(--home); }
+.stat.away b::before { background: var(--away); }
+.simctl { margin-left: auto; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+
+.btn {
+  background: var(--panel-2); border: 1px solid var(--line); border-radius: 4px;
+  padding: 6px 12px; font-weight: 500; font-size: 13px;
+}
+.btn:hover { border-color: var(--muted); }
+.btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+.chips { display: inline-flex; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; }
+.chips button { background: var(--panel-2); border: 0; border-right: 1px solid var(--line); padding: 6px 10px; font: 500 12px var(--font-mono); }
+.chips button:last-child { border-right: 0; }
+.chips button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
+
+/* ---------- workspace ---------- */
+.workspace { display: grid; grid-template-columns: minmax(0, 1fr) 344px; gap: 12px; min-height: 0; }
+.stage { position: relative; isolation: isolate; display: flex; flex-direction: column; gap: 10px; min-height: 0; min-width: 0; }
+.stage > canvas { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
+
+.program {
+  position: relative; flex: 1 1 auto; min-height: 260px;
+  background: repeating-linear-gradient(135deg, var(--well) 0 12px, #0d1218 12px 24px);
+  border: 1px solid var(--line); border-radius: 6px; overflow: hidden;
+  display: grid; place-items: center;
+}
+.ov { position: absolute; z-index: 2; pointer-events: none; font: 500 12px var(--font-mono); text-shadow: 0 1px 2px rgba(0,0,0,.8); }
+.ov-tl { top: 10px; left: 10px; display: flex; gap: 8px; align-items: center; }
+.ov-tr { top: 10px; right: 10px; font-variant-numeric: tabular-nums; background: rgba(8,11,15,.72); padding: 3px 8px; border-radius: 3px; text-shadow: none; }
+.ov-bl { bottom: 10px; left: 10px; display: grid; gap: 2px; background: rgba(8,11,15,.72); padding: 5px 8px; border-radius: 3px; text-shadow: none; }
+.ov-bl span:last-child { color: var(--muted); }
+.ov-bug {
+  top: 10px; left: 50%; transform: translateX(-50%); display: flex; align-items: stretch;
+  font: 700 17px/1 var(--font-display); letter-spacing: .05em; text-shadow: none; border-radius: 3px; overflow: hidden;
+  background: rgba(8,11,15,.82);
+}
+.ov-bug span { padding: 5px 10px; display: flex; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; }
+.ov-bug .h { background: var(--home); color: #fff; }
+.ov-bug .a { background: var(--away); color: #14213d; }
+.ov-bug .poss { width: 7px; height: 7px; border-radius: 50%; background: currentColor; opacity: 0; }
+.ov-bug .on .poss { opacity: 1; }
+.tally { background: var(--tally); color: #fff; font: 700 12px var(--font-display); letter-spacing: .12em; padding: 2px 7px; border-radius: 2px; text-shadow: none; }
+.camname { font: 600 18px/1 var(--font-display); letter-spacing: .06em; text-transform: uppercase; }
+.ov-call {
+  bottom: 14px; right: 14px; font: 700 30px/1 var(--font-display); letter-spacing: .04em; text-transform: uppercase;
+  background: var(--accent); color: var(--accent-ink); padding: 6px 14px; border-radius: 3px; text-shadow: none;
+  opacity: 0; transform: translateY(6px); transition: opacity .2s, transform .2s;
+}
+.ov-call.show { opacity: 1; transform: none; }
+.ov-call.miss { background: var(--panel-2); color: var(--fg); }
+.boot { position: relative; z-index: 2; color: var(--muted); font: 500 13px var(--font-mono); padding: 16px; text-align: center; }
+
+.returns { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; flex: none; }
+.tile {
+  position: relative; display: flex; flex-direction: column; padding: 0; text-align: left;
+  background: var(--well); border: 1px solid var(--line); border-radius: 4px; overflow: hidden;
+}
+.tile:hover { border-color: var(--muted); }
+.tile.is-live { border-color: var(--tally); box-shadow: 0 0 0 1px var(--tally); }
+.tile-view { aspect-ratio: 16 / 9; width: 100%; }
+.tile-meta { position: relative; z-index: 2; display: flex; justify-content: space-between; gap: 6px; padding: 5px 8px; background: var(--panel); border-top: 1px solid var(--line); font: 500 11px var(--font-mono); color: var(--muted); }
+.tile-meta b { color: var(--fg); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tile-badge { position: absolute; z-index: 2; top: 6px; left: 6px; font: 700 11px var(--font-display); letter-spacing: .1em; padding: 1px 6px; border-radius: 2px; background: rgba(8,11,15,.78); color: var(--fg); }
+.tile.is-live .tile-badge { background: var(--tally); color: #fff; }
+
+/* ---------- control desk ---------- */
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; overflow: auto; min-height: 0; display: flex; flex-direction: column; }
+.panel section { padding: 14px 16px; border-bottom: 1px solid var(--line); display: grid; gap: 10px; }
+.panel section:last-child { border-bottom: 0; }
+.panel h2 { margin: 0; display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font: 600 14px var(--font-display); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+.panel h2 em { font: 400 11px var(--font-mono); letter-spacing: 0; text-transform: none; font-style: normal; text-align: right; }
+.camsel { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.camsel button {
+  display: grid; gap: 1px; text-align: left; padding: 7px 10px;
+  background: var(--panel-2); border: 1px solid var(--line); border-radius: 4px;
+}
+.camsel button small { font: 500 11px var(--font-mono); color: var(--muted); letter-spacing: .06em; }
+.camsel button span { font: 600 16px/1.1 var(--font-display); letter-spacing: .03em; text-transform: uppercase; }
+.camsel button[aria-pressed="true"] { border-color: var(--tally); background: color-mix(in srgb, var(--tally) 16%, var(--panel-2)); }
+.camsel button[aria-pressed="true"] small { color: var(--tally); }
+
+.rows { display: grid; gap: 8px; }
+.srow { display: grid; grid-template-columns: 18px minmax(0, 1fr) 70px; gap: 8px; align-items: center; }
+.srow label { font: 600 13px var(--font-mono); text-align: center; }
+.ax-x { color: var(--ax-x); } .ax-y { color: var(--ax-y); } .ax-z { color: var(--ax-z); } .ax-f { color: var(--accent); }
+input[type=range] { width: 100%; accent-color: var(--accent); margin: 0; }
+input[type=number] {
+  width: 100%; background: var(--well); border: 1px solid var(--line); border-radius: 3px;
+  padding: 4px 6px; font: 500 12px var(--font-mono); font-variant-numeric: tabular-nums; text-align: right;
+}
+input:disabled { opacity: .55; }
+.note { margin: 0; font-size: 12px; color: var(--muted); }
+.toggle { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
+.toggle input { accent-color: var(--accent); width: 16px; height: 16px; margin: 0; }
+.toggles { display: flex; flex-wrap: wrap; gap: 8px 18px; }
+.readout { font: 500 12px var(--font-mono); color: var(--fg); background: var(--well); border: 1px solid var(--line); border-radius: 3px; padding: 6px 8px; font-variant-numeric: tabular-nums; }
+.field { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+.field-row { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; align-items: end; }
+select { background: var(--well); border: 1px solid var(--line); border-radius: 3px; padding: 4px 6px; font: 500 12px var(--font-mono); width: 100%; }
+.simctl select { width: auto; padding: 6px 8px; background: var(--panel-2); border-radius: 4px; }
+.chips.wide { display: flex; }
+.chips.wide button { flex: 1; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.hint { font: 400 11px var(--font-mono); color: var(--muted); }
+
+.tabs { display: flex; position: sticky; top: 0; z-index: 3; background: var(--panel); border-bottom: 1px solid var(--line); }
+.tabs button { flex: 1; background: none; border: 0; border-bottom: 2px solid transparent; padding: 10px 8px 8px; font: 600 15px var(--font-display); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+.tabs button[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--accent); }
+.field-row.two { grid-template-columns: 1fr 1fr; }
+input[type=text], input[type=password] {
+  width: 100%; min-width: 0; background: var(--well); border: 1px solid var(--line); border-radius: 3px;
+  padding: 5px 7px; font: 500 12px var(--font-mono);
+}
+.pill { font: 600 11px var(--font-mono); letter-spacing: .02em; text-transform: none; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel-2); color: var(--muted); }
+.pill[data-state="on"], .pill[data-state="saved"] { color: var(--ok); border-color: var(--ok); }
+.pill[data-state="connecting"], .pill[data-state="starting"], .pill[data-state="saving"] { color: var(--accent); border-color: var(--accent); }
+.pill[data-state="error"], .pill[data-state="rec"] { background: var(--tally); border-color: var(--tally); color: #fff; }
+.readout { overflow-wrap: anywhere; }
+.topics summary { cursor: pointer; font-size: 12px; color: var(--muted); }
+.topics dl { margin: 8px 0 0; display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; font-size: 12px; }
+.topics dt { font: 500 11px var(--font-mono); color: var(--fg); }
+.topics dd { margin: 0; color: var(--muted); }
+code { font: 500 12px var(--font-mono); }
+.host-note { margin: 12px 16px 0; padding: 8px 10px; border: 1px solid var(--accent); border-radius: 4px; color: var(--fg); }
+.ov-rec { top: 38px; right: 10px; background: var(--tally); color: #fff; padding: 3px 8px; border-radius: 3px; text-shadow: none; font-variant-numeric: tabular-nums; }
+button:disabled { opacity: .5; cursor: not-allowed; }
+
+@media (max-width: 920px) {
+  html, body { height: auto; }
+  .app { height: auto; }
+  .workspace { grid-template-columns: minmax(0, 1fr); }
+  .program { flex: none; aspect-ratio: 16 / 10; min-height: 0; max-width: 100%; }
+  .returns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .simctl { margin-left: 0; }
+  .panel { overflow: visible; }
+  .ov-bug { font-size: 14px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ov-call { transition: none; }
+}
+</style>
+
+<div class="app">
+  <header class="topbar">
+    <div class="brand"><h1>Volleyframe</h1><span>6-ON-6 INDOOR · 4-CAM</span></div>
+    <div class="stats" aria-live="polite">
+      <div class="stat team home"><b id="st-h">0</b><small>Harbor</small></div>
+      <div class="stat team away"><b id="st-a">0</b><small>Mesa</small></div>
+      <div class="stat"><b id="st-set">1</b><small>Set</small></div>
+      <div class="stat"><b id="st-sets">0–0</b><small>Sets</small></div>
+      <div class="stat"><b id="st-serve">–</b><small>Serving</small></div>
+    </div>
+    <div class="simctl">
+      <select id="quality" aria-label="Render quality">
+        <option value="cinematic">Cinematic render</option>
+        <option value="fast">Fast render</option>
+      </select>
+      <button class="btn" id="btn-pause" type="button">Pause</button>
+      <div class="chips" id="speed" role="group" aria-label="Simulation speed">
+        <button type="button" data-speed="0.25">¼×</button>
+        <button type="button" data-speed="0.5">½×</button>
+        <button type="button" data-speed="1" aria-pressed="true">1×</button>
+        <button type="button" data-speed="2">2×</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="workspace">
+    <div class="stage" id="stage">
+      <div class="program" id="program">
+        <div class="boot" id="boot">Loading 3D engine…</div>
+        <div class="ov ov-tl"><span class="tally">PGM</span><span class="camname" id="ov-cam">CAM 1</span></div>
+        <div class="ov ov-bug"><span class="h" id="bug-h"><i class="poss"></i>HAR <b id="bug-hs">0</b></span><span class="a" id="bug-a">MSA <b id="bug-as">0</b><i class="poss"></i></span></div>
+        <div class="ov ov-tr" id="ov-tc">00:00:00:00</div>
+        <div class="ov ov-rec" id="ov-rec" hidden>● REC</div>
+        <div class="ov ov-bl"><span id="ov-spec">1280 × 720 · 16:9</span><span id="ov-disp">Display –</span></div>
+        <div class="ov ov-call" id="ov-call"></div>
+      </div>
+      <div class="returns" id="returns">
+        <button class="tile" type="button" data-cam="0"><span class="tile-badge">CAM 1</span><span class="tile-view"></span><span class="tile-meta"><b>CAM 1</b><span></span></span></button>
+        <button class="tile" type="button" data-cam="1"><span class="tile-badge">CAM 2</span><span class="tile-view"></span><span class="tile-meta"><b>CAM 2</b><span></span></span></button>
+        <button class="tile" type="button" data-cam="2"><span class="tile-badge">CAM 3</span><span class="tile-view"></span><span class="tile-meta"><b>CAM 3</b><span></span></span></button>
+        <button class="tile" type="button" data-cam="3"><span class="tile-badge">CAM 4</span><span class="tile-view"></span><span class="tile-meta"><b>CAM 4</b><span></span></span></button>
+      </div>
+    </div>
+
+    <aside class="panel" aria-label="Control desk">
+      <div class="tabs" role="tablist">
+        <button type="button" role="tab" data-tab="cams" aria-selected="true">Cameras</button>
+        <button type="button" role="tab" data-tab="data" aria-selected="false">Data out</button>
+      </div>
+      <div class="tabpane" id="tab-cams">
+      <section>
+        <h2>Camera <em>keys 1–4</em></h2>
+        <div class="camsel" id="camsel">
+          <button type="button" data-cam="0"><small>CAM 1</small><span>Broadcast</span></button>
+          <button type="button" data-cam="1"><small>CAM 2</small><span>Behind Basket</span></button>
+          <button type="button" data-cam="2"><small>CAM 3</small><span>Player Follow</span></button>
+          <button type="button" data-cam="3"><small>CAM 4</small><span>Top-Down</span></button>
+        </div>
+        <div class="toggles">
+          <label class="toggle"><input type="checkbox" id="tg-follow"> Follow a player</label>
+          <label class="toggle"><input type="checkbox" id="tg-track"> Track ball</label>
+        </div>
+        <label class="field" id="subject-field" hidden>Player to follow
+          <select id="subject"></select>
+        </label>
+      </section>
+
+      <section>
+        <h2><span id="pos-title">Position</span> <em id="pos-unit">metres, world</em></h2>
+        <div class="rows" id="pos-rows"></div>
+      </section>
+
+      <section>
+        <h2><span id="tgt-title">Look-at target</span> <em id="tgt-unit">metres, world</em></h2>
+        <div class="rows" id="tgt-rows"></div>
+        <p class="note" id="tgt-note" hidden>Locked to the ball while Track ball is on. Values show the live aim point.</p>
+      </section>
+
+      <section>
+        <h2>Lens <em id="fov-mm">≈ 38 mm equiv.</em></h2>
+        <div class="srow">
+          <label class="ax-f" for="fov-r">∠</label>
+          <input type="range" id="fov-r" min="5" max="120" step="1">
+          <input type="number" id="fov-n" min="5" max="120" step="1">
+        </div>
+        <p class="note">Vertical field of view in degrees. Focal length is the 35 mm full-frame equivalent.</p>
+      </section>
+
+      <section>
+        <h2>Output <em>aspect &amp; resolution</em></h2>
+        <div class="chips wide" id="aspect" role="group" aria-label="Aspect ratio">
+          <button type="button" data-ar="16:9">16:9</button>
+          <button type="button" data-ar="4:3">4:3</button>
+          <button type="button" data-ar="21:9">21:9</button>
+          <button type="button" data-ar="1:1">1:1</button>
+          <button type="button" data-ar="9:16">9:16</button>
+        </div>
+        <div class="field-row">
+          <label class="field">Preset
+            <select id="res-preset">
+              <option value="240">240p</option>
+              <option value="360">360p</option>
+              <option value="480">480p</option>
+              <option value="720">720p</option>
+              <option value="1080">1080p</option>
+              <option value="1440">1440p</option>
+              <option value="custom">Custom</option>
+            </select>
+          </label>
+          <label class="field">Width px<input type="number" id="res-w" min="64" max="3840" step="2"></label>
+          <label class="field">Height px<input type="number" id="res-h" min="64" max="3840" step="2"></label>
+        </div>
+        <div class="readout" id="res-readout">1280 × 720 px · 16:9 · 0.92 MP</div>
+        <p class="note" id="out-lock" hidden>Output size is locked while recording.</p>
+      </section>
+
+      <section>
+        <div class="actions">
+          <button class="btn" type="button" id="btn-reset">Reset this camera</button>
+          <button class="btn" type="button" id="btn-copy">Copy camera settings</button>
+        </div>
+        <span class="hint" id="copy-msg">Space pauses · click a return monitor to take it to program</span>
+      </section>
+      </div>
+
+      <div class="tabpane" id="tab-data" hidden>
+        <p class="note host-note" id="host-note" hidden>This embedded preview blocks network connections and downloads. To use MQTT and recording, open <code>index.html</code> from the repository in Chrome or Edge.</p>
+        <section>
+          <h2>Live feed · MQTT <span class="pill" id="mq-pill" data-state="off">Off</span></h2>
+          <label class="field">Broker WebSocket URL<input type="text" id="mq-url" value="ws://localhost:9001" spellcheck="false" autocomplete="off"></label>
+          <div class="field-row two">
+            <label class="field">Topic prefix<input type="text" id="mq-prefix" value="volleyframe" spellcheck="false" autocomplete="off"></label>
+            <label class="field">Rate
+              <select id="mq-rate"><option value="10">10 Hz</option><option value="15">15 Hz</option><option value="30" selected>30 Hz</option><option value="60">60 Hz</option></select>
+            </label>
+          </div>
+          <div class="field-row two">
+            <label class="field">Username<input type="text" id="mq-user" autocomplete="off" spellcheck="false"></label>
+            <label class="field">Password<input type="password" id="mq-pass" autocomplete="off"></label>
+          </div>
+          <label class="toggle"><input type="checkbox" id="mq-ann" checked> Include per-camera 2D boxes and keypoints</label>
+          <div class="actions"><button class="btn primary" type="button" id="mq-btn">Connect</button></div>
+          <div class="readout" id="mq-readout">Not connected</div>
+          <details class="topics">
+            <summary>Topics</summary>
+            <dl>
+              <dt>&lt;prefix&gt;/frame</dt><dd>Everything for one tick: ball, players, referees, cameras</dd>
+              <dt>&lt;prefix&gt;/ball</dt><dd>Position, velocity, state, holder</dd>
+              <dt>&lt;prefix&gt;/players</dt><dd>All twelve players with 3D keypoints</dd>
+              <dt>&lt;prefix&gt;/referees</dt><dd>Both referees with 3D keypoints</dd>
+              <dt>&lt;prefix&gt;/player/&lt;id&gt;</dt><dd>One player, e.g. player/HAR-23</dd>
+              <dt>&lt;prefix&gt;/camera/&lt;1–4&gt;</dt><dd>K, R, t calibration plus 2D boxes</dd>
+              <dt>&lt;prefix&gt;/events</dt><dd>serve_ready for now; rally events come with the rally (QoS 1)</dd>
+              <dt>&lt;prefix&gt;/recorder</dt><dd>Recording start and stop markers (QoS 1)</dd>
+              <dt>&lt;prefix&gt;/status</dt><dd>Retained online flag and roster</dd>
+            </dl>
+          </details>
+        </section>
+        <section>
+          <h2>Synchronized recorder <span class="pill" id="rec-pill" data-state="idle">Idle</span></h2>
+          <div class="toggles" id="rec-cams">
+            <label class="toggle"><input type="checkbox" value="0" checked> CAM 1</label>
+            <label class="toggle"><input type="checkbox" value="1" checked> CAM 2</label>
+            <label class="toggle"><input type="checkbox" value="2" checked> CAM 3</label>
+            <label class="toggle"><input type="checkbox" value="3" checked> CAM 4</label>
+          </div>
+          <div class="field-row two">
+            <label class="field">Frame rate
+              <select id="rec-fps"><option value="24">24 fps</option><option value="30" selected>30 fps</option><option value="48">48 fps</option><option value="60">60 fps</option></select>
+            </label>
+            <label class="field">Bitrate
+              <select id="rec-bitrate"><option value="2">2 Mbps</option><option value="4">4 Mbps</option><option value="8" selected>8 Mbps</option><option value="16">16 Mbps</option></select>
+            </label>
+            <label class="field">Shutter
+              <select id="rec-shutter"><option value="0">Off (0°)</option><option value="90">90°</option><option value="180" selected>180°</option><option value="270">270°</option><option value="360">360°</option></select>
+            </label>
+            <label class="field">Stop after
+              <select id="rec-max"><option value="5">5 s</option><option value="10">10 s</option><option value="30" selected>30 s</option><option value="60">60 s</option><option value="120">120 s</option></select>
+            </label>
+          </div>
+          <p class="note" id="rec-shutter-note"></p>
+          <div class="actions">
+            <button class="btn primary" type="button" id="rec-btn">Start recording</button>
+            <button class="btn" type="button" id="rec-dl" hidden>Download again</button>
+          </div>
+          <div class="readout" id="rec-readout">Idle</div>
+          <p class="note">Each captured frame advances the game by exactly 1/fps and renders every ticked camera at that same instant, so video frame <i>k</i> in each file matches line <i>k</i> of the ground truth. Capture runs at whatever speed your GPU allows, not wall-clock time. The ZIP holds one MP4 per camera, <code>groundtruth.jsonl</code>, <code>events.jsonl</code> and <code>manifest.json</code>.</p>
+        </section>
+        <section>
+          <h2>Reproducibility</h2>
+          <div class="field-row two">
+            <label class="field">Seed<input type="number" id="seed" min="0" step="1"></label>
+            <div class="actions" style="align-self:end"><button class="btn" type="button" id="seed-btn">Restart with seed</button></div>
+          </div>
+          <p class="note">The same seed replays the same game.</p>
+          <span class="hint" id="session-id"></span>
+        </section>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mp4-muxer@5.1.3/build/mp4-muxer.js"></script>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { Reflector } from 'three/addons/objects/Reflector.js';
+
+/* =========================================================
+   Court geometry (metres). x = court length, z = width, y = up.
+   Indoor volleyball: an 18 × 9 m court, lines included, split by the net in the plane x = 0, in a hall whose walls
+   stand at the edge of the free zone. HAR plays the -x half and MSA the +x half.
+   ========================================================= */
+const HALF_L = 9, HALF_W = 4.5;
+const ATTACK_LINE = 3;                                 // rear edge of each attack line, from the centre line's axis
+const LINE_W = 0.05;                                   // every line is 5 cm wide
+// #net-women: 2.24 m. Men's height, 2.43 m, by default.
+const NET_WOMEN = /(^#|&)net-women(&|$)/.test(location.hash);
+const NET_H = NET_WOMEN ? 2.24 : 2.43;                // top of the net at the centre of the court
+// net 1 m deep and 10 m long, 10 cm square mesh, 7 cm top band and 5 cm bottom band; posts 1 m outside the sidelines,
+// 2.55 m tall; antennas 1.8 m long, 10 mm across, 80 cm of it above the net, on the outer edge of each side band
+const NET = { depth: 1.0, length: 10.0, mesh: 0.1, topBand: 0.07, bottomBand: 0.05, sideBand: 0.05, postZ: HALF_W + 1.0, postH: 2.55,
+              antennaLen: 1.8, antennaAbove: 0.8, antennaR: 0.005 };
+const BALL_R = 0.105, G = 9.81;                        // circumference 65–67 cm
+// hall: walls this far beyond the end lines and sidelines (the free zone), and the clear height
+const HALL = { end: 6.5, side: 5.0, h: 10.0 };
+const HALL_X = HALF_L + HALL.end, HALL_Z = HALF_W + HALL.side;
+// first referee's stand at the +z post: the platform puts the referee's head about 50 cm above the top of the net
+// (1.20 m for the men's net, 1.01 m for the women's), and the referee's distance from the net's axis
+const STAND = { y: Math.round((NET_H - 1.23) * 100) / 100, z: NET.postZ + 0.55 };
+const SIDE = [-1, 1];                                  // team t plays the half x = SIDE[t] * (0 … HALF_L)
+const $ = (id) => document.getElementById(id);
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+// Seeded simulation RNG: the same seed replays the same game step for step (URL #seed-123 sets it).
+const SEED = (() => { const m = /seed-(\d+)/.exec(location.hash); return m ? (+m[1] >>> 0) : 20261111; })();
+function mulberry32(a) { return () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+const rng = mulberry32(SEED);
+// Cosmetic randomness (floor planks, crowd, textures) has its own fixed seed: identical on every load, independent of the game seed.
+const vrandom = mulberry32(0x9e3779b9);
+const rand = (a, b) => a + rng() * (b - a);
+const pick = (arr) => arr[(rng() * arr.length) | 0];
+const gauss = () => { let u = 0, v = 0; while (!u) u = rng(); while (!v) v = rng(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
+const r4 = (v) => Math.round(v * 1e4) / 1e4, r6 = (v) => Math.round(v * 1e6) / 1e6, r1 = (v) => Math.round(v * 10) / 10;
+const hex = (n) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => b.toString(16).padStart(2, '0')).join('');
+const SESSION = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15) + '-' + hex(2);
+// data-out state (declared early: game events fire during setup)
+const MQ = { client: null, state: 'off', sent: 0, rate: 30, prefix: 'volleyframe', tick: -1, ann: true, error: '' };
+const REC = { active: false, busy: false, stopping: false, fps: 30, frame: 0, maxFrames: 900, acc: 0, tracks: [], gt: [], events: [], startT: 0, startWall: '', quality: '', take: 0, last: null };
+let eventSeq = 0;
+let eventLog = null;                                 // test hook: volleyframe.events() collects events here
+const smooth = (u) => u * u * (3 - 2 * u);
+
+/* =========================================================
+   One WebGL context draws everything: the program feed goes through a
+   post-processing chain at the camera's exact output resolution, then is
+   blitted into the program monitor; the four returns render straight to
+   their tiles with scissor rects.
+   ========================================================= */
+const stageEl = $('stage'), programEl = $('program'), returnsEl = $('returns');
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.autoUpdate = false;
+renderer.toneMapping = THREE.AgXToneMapping;
+renderer.toneMappingExposure = 1.15;
+stageEl.prepend(renderer.domElement);
+$('boot').remove();
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x07090c);
+scene.fog = new THREE.Fog(0x07090c, 38, 85);
+
+/* ---------- image-based lighting: the hall captured into an env map ---------- */
+(function buildEnvironment() {
+  // white walls over a dark padded band, dark ceiling with LED panels, orange court in a blue free zone
+  const pm = new THREE.PMREMGenerator(renderer);
+  const es = new THREE.Scene();
+  const wx = 2 * HALL_X, wz = 2 * HALL_Z;
+  const walls = new THREE.Mesh(new THREE.BoxGeometry(wx, HALL.h, wz), new THREE.MeshBasicMaterial({ color: 0xc8c8c4, side: THREE.BackSide }));
+  walls.position.y = HALL.h / 2; es.add(walls);
+  const band = new THREE.Mesh(new THREE.BoxGeometry(wx - 0.02, 1.8, wz - 0.02), new THREE.MeshBasicMaterial({ color: 0x141414, side: THREE.BackSide }));
+  band.position.y = 0.9; es.add(band);
+  const ceil = new THREE.Mesh(new THREE.PlaneGeometry(wx, wz), new THREE.MeshBasicMaterial({ color: 0x1c1c1e }));
+  ceil.rotation.x = Math.PI / 2; ceil.position.y = HALL.h - 0.01; es.add(ceil);
+  const fl = new THREE.Mesh(new THREE.PlaneGeometry(wx, wz), new THREE.MeshBasicMaterial({ color: 0x3b5f80 }));
+  fl.rotation.x = -Math.PI / 2; es.add(fl);
+  const court = new THREE.Mesh(new THREE.PlaneGeometry(2 * HALF_L, 2 * HALF_W), new THREE.MeshBasicMaterial({ color: 0xc8743a }));
+  court.rotation.x = -Math.PI / 2; court.position.y = 0.01; es.add(court);
+  const lm = new THREE.MeshBasicMaterial({ color: new THREE.Color(1, 0.98, 0.95).multiplyScalar(5) });
+  for (let x = -12; x <= 12; x += 4) for (const z of [-6, -2, 2, 6]) {
+    const l = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.1, 1.2), lm); l.position.set(x, HALL.h - 0.1, z); es.add(l);
+  }
+  scene.environment = pm.fromScene(es, 0.02).texture;
+  pm.dispose();
+})();
+
+// sky: the ceiling panels; ground: bounce off the court and free zone, which lights players from below
+scene.add(new THREE.HemisphereLight(0xe6edff, 0x7a6a62, 0.55));
+const key = new THREE.DirectionalLight(0xfff3e2, 2.3);
+key.position.set(4, 30, 3);
+key.target.position.set(0, 0, 0);
+key.castShadow = true;
+key.shadow.mapSize.set(4096, 4096);
+Object.assign(key.shadow.camera, { left: -17, right: 17, top: 11, bottom: -11, near: 10, far: 50 });
+key.shadow.bias = -0.0002;
+key.shadow.normalBias = 0.02;
+key.shadow.radius = 3;
+scene.add(key, key.target);
+const rimLight = new THREE.DirectionalLight(0xc8dcff, 0.6);
+rimLight.position.set(-10, 12, -14);
+scene.add(rimLight);
+// shadowless fills from both sides and both ends: vertical illuminance on players
+for (const [x, y, z, i] of [[0, 9, -14, 0.85], [0, 9, 14, 0.6], [18, 8, 0, 0.35], [-18, 8, 0, 0.35]]) {
+  const f = new THREE.DirectionalLight(0xfff6ea, i); f.position.set(x, y, z); f.target.position.set(0, 1.2, 0);
+  scene.add(f, f.target);
+}
+
+/* ---------- synthetic sports floor: orange court, blue free zone, painted lines ---------- */
+function makeCourtTextures() {
+  const S = 100, W = 2 * HALL_X, H = 2 * HALL_Z;
+  const c = document.createElement('canvas'); c.width = W * S; c.height = H * S;
+  const r = document.createElement('canvas'); r.width = c.width / 2; r.height = c.height / 2;
+  const g = c.getContext('2d'), gr = r.getContext('2d');
+  const X = (x) => (x + W / 2) * S, Z = (z) => (z + H / 2) * S;
+  const rect = (x0, z0, x1, z1) => g.fillRect(X(Math.min(x0, x1)), Z(Math.min(z0, z1)), Math.abs(x1 - x0) * S, Math.abs(z1 - z0) * S);
+  g.fillStyle = '#35597a'; g.fillRect(0, 0, c.width, c.height);                 // free zone
+  g.fillStyle = '#c8743a'; rect(-HALF_L, -HALF_W, HALF_L, HALF_W);              // playing court
+  // the surface's fine texture, and a slightly uneven sheen
+  for (let i = 0; i < 160000; i++) {
+    const x = vrandom() * c.width, y = vrandom() * c.height;
+    g.fillStyle = vrandom() < 0.5 ? 'rgba(0,0,0,0.05)' : 'rgba(255,255,255,0.04)';
+    g.fillRect(x, y, 2, 2);
+  }
+  gr.fillStyle = 'rgb(150,150,150)'; gr.fillRect(0, 0, r.width, r.height);
+  for (let i = 0; i < 4000; i++) {
+    const v = (130 + vrandom() * 40) | 0;
+    gr.fillStyle = `rgba(${v},${v},${v},0.5)`;
+    gr.fillRect(vrandom() * r.width, vrandom() * r.height, 6 + vrandom() * 30, 6 + vrandom() * 30);
+  }
+
+  g.fillStyle = '#f4f2ec';
+  const L = LINE_W;
+  // boundary lines: the 18 × 9 m is measured to their outer edges
+  rect(-HALF_L, -HALF_W, HALF_L, -HALF_W + L); rect(-HALF_L, HALF_W - L, HALF_L, HALF_W);
+  rect(-HALF_L, -HALF_W, -HALF_L + L, HALF_W); rect(HALF_L - L, -HALF_W, HALF_L, HALF_W);
+  rect(-L / 2, -HALF_W, L / 2, HALF_W);                                       // centre line, under the net
+  for (const s of [1, -1]) {
+    rect(s * (ATTACK_LINE - L), -HALF_W, s * ATTACK_LINE, HALF_W);            // attack line
+    for (const zs of [1, -1]) {
+      // attack line extended past each sideline: 5 lines 15 cm long, 20 cm apart (1.75 m in all)
+      for (let k = 0; k < 5; k++) { const z0 = HALF_W + 0.2 + k * 0.35; rect(s * (ATTACK_LINE - L), zs * z0, s * ATTACK_LINE, zs * (z0 + 0.15)); }
+      // service zone: 15 cm marks 20 cm behind the end line, continuing the sidelines
+      rect(s * (HALF_L + 0.2), zs * (HALF_W - L), s * (HALF_L + 0.35), zs * HALF_W);
+    }
+  }
+
+  const map = new THREE.CanvasTexture(c);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  const rough = new THREE.CanvasTexture(r);
+  rough.anisotropy = map.anisotropy;
+  return { map, rough };
+}
+const courtTex = makeCourtTextures();
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(2 * HALL_X, 2 * HALL_Z), new THREE.MeshPhysicalMaterial({
+  map: courtTex.map, roughnessMap: courtTex.rough, roughness: 1.0, metalness: 0,
+  clearcoat: 0.25, clearcoatRoughness: 0.4, envMapIntensity: 0.6,
+}));
+floor.rotation.x = -Math.PI / 2;
+floor.receiveShadow = true;
+scene.add(floor);
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(160, 160), new THREE.MeshStandardMaterial({ color: 0x15181d, roughness: 0.9 }));
+ground.rotation.x = -Math.PI / 2; ground.position.y = -0.01; ground.receiveShadow = true;
+scene.add(ground);
+/* ---------- planar reflection on the floor (program feed and recordings, cinematic only) ---------- */
+const reflector = new Reflector(new THREE.PlaneGeometry(2 * HALL_X, 2 * HALL_Z), {
+  textureWidth: 1280, textureHeight: 720, clipBias: 0.003, multisample: 0,
+  shader: {
+    name: 'FloorReflection',
+    uniforms: { color: { value: null }, tDiffuse: { value: null }, textureMatrix: { value: null } },
+    vertexShader: `uniform mat4 textureMatrix; varying vec4 vUv; varying vec3 vWorld;
+      void main(){ vUv = textureMatrix * vec4(position, 1.0); vec4 w = modelMatrix * vec4(position, 1.0); vWorld = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+    fragmentShader: `uniform sampler2D tDiffuse; varying vec4 vUv; varying vec3 vWorld;
+      void main(){
+        vec2 uv = vUv.xy / vUv.w; vec2 o = vec2(0.0012, 0.0035);
+        vec3 c = texture2D(tDiffuse, uv).rgb * 0.36
+          + (texture2D(tDiffuse, uv + vec2(0.0, o.y)).rgb + texture2D(tDiffuse, uv - vec2(0.0, o.y)).rgb
+          +  texture2D(tDiffuse, uv + vec2(o.x, 0.0)).rgb + texture2D(tDiffuse, uv - vec2(o.x, 0.0)).rgb) * 0.16;
+        c = min(c, vec3(1.0));   // cap HDR highlights (light rigs) so they don't bloom into blobs on the floor
+        vec3 v = normalize(cameraPosition - vWorld);
+        float f = 0.35 * (0.05 + 0.6 * pow(1.0 - clamp(v.y, 0.0, 1.0), 4.0));   // semi-matte synthetic floor: a third of lacquered maple
+        gl_FragColor = vec4(c * f, f * 0.15);   // premultiplied: adds the reflection, only slightly masks the floor
+      }`,
+  },
+});
+reflector.rotation.x = -Math.PI / 2;
+reflector.position.y = 0.002;
+reflector.material.transparent = true;
+reflector.material.blending = THREE.CustomBlending;
+reflector.material.blendSrc = THREE.OneFactor;
+reflector.material.blendDst = THREE.OneMinusSrcAlphaFactor;
+reflector.material.depthWrite = false;
+reflector.renderOrder = 1;
+scene.add(reflector);
+let reflectArmed = false;
+{
+  const original = reflector.onBeforeRender;
+  reflector.onBeforeRender = function (r, s, c) { if (!reflectArmed) return; reflectArmed = false; original.call(this, r, s, c); };
+}
+/* ---------- hall: walls, ceiling panels, scorer's table, team benches, spectators ---------- */
+(function buildHall() {
+  const ex = HALL_X, ez = HALL_Z, H = HALL.h;
+  // white paint in a brightly lit hall: mostly bounce light, which the direct lights here don't model
+  const wallMat = new THREE.MeshStandardMaterial({ color: 0xf0f0ec, roughness: 0.9, emissive: 0xf0f0ec, emissiveIntensity: 0.55 });
+  const padMat = new THREE.MeshStandardMaterial({ color: 0x161616, roughness: 0.8 });
+  const wall = (len, x, z, rotY) => {
+    const w = new THREE.Mesh(new THREE.PlaneGeometry(len, H), wallMat);
+    w.position.set(x, H / 2, z); w.rotation.y = rotY; w.receiveShadow = true; scene.add(w);
+    const p = new THREE.Mesh(new THREE.BoxGeometry(len, 1.8, 0.06), padMat);
+    p.position.set(x, 0.9, z); p.rotation.y = rotY; p.translateZ(0.03); p.receiveShadow = true; scene.add(p);
+  };
+  wall(2 * ex, 0, -ez, 0); wall(2 * ex, 0, ez, Math.PI);
+  wall(2 * ez, -ex, 0, Math.PI / 2); wall(2 * ez, ex, 0, -Math.PI / 2);
+  const ceil = new THREE.Mesh(new THREE.PlaneGeometry(2 * ex, 2 * ez), new THREE.MeshStandardMaterial({ color: 0x1e1e20, roughness: 0.9 }));
+  ceil.rotation.x = Math.PI / 2; ceil.position.y = H; scene.add(ceil);
+  const panel = new THREE.MeshBasicMaterial({ color: new THREE.Color(1, 0.98, 0.95).multiplyScalar(6) });
+  for (let x = -12; x <= 12; x += 4) for (const z of [-6, -2, 2, 6]) {
+    const l = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.06, 1.2), panel); l.position.set(x, H - 0.05, z); scene.add(l);
+  }
+
+  // scorer's table on the -z side, behind the second referee; a team bench either side of it, against the wall
+  const dark = new THREE.MeshStandardMaterial({ color: 0x23272e, roughness: 0.7 });
+  const tz = -(HALF_W + 3.0);
+  const table = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.76, 0.8), dark);
+  table.position.set(0, 0.38, tz); table.castShadow = true; table.receiveShadow = true; scene.add(table);
+  const top = new THREE.Mesh(new THREE.BoxGeometry(3.3, 0.04, 0.9), new THREE.MeshStandardMaterial({ color: 0x0c0e12, roughness: 0.25 }));
+  top.position.set(0, 0.78, tz); scene.add(top);
+  for (const x of [-1.1, 0, 1.1]) {
+    const ch = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.9, 0.45), dark);
+    ch.position.set(x, 0.45, tz - 0.7); ch.castShadow = true; scene.add(ch);
+  }
+  const benchMat = new THREE.MeshStandardMaterial({ color: 0x2a2a2c, roughness: 0.7 });
+  for (const s of [-1, 1]) {
+    const b = new THREE.Mesh(new THREE.BoxGeometry(4.5, 0.45, 0.45), benchMat);
+    b.position.set(s * 5.25, 0.225, -(ez - 0.5)); b.castShadow = true; scene.add(b);
+  }
+
+  // spectators on two rows of benches along the +z wall (cosmetic: visual RNG, not the game RNG)
+  const fans = [];
+  for (const [d, y] of [[0.4, 0.45], [1.0, 0.85]]) {
+    const b = new THREE.Mesh(new THREE.BoxGeometry(2 * ex - 3, y, 0.45), benchMat);
+    b.position.set(0, y / 2, ez - d); b.castShadow = true; b.receiveShadow = true; scene.add(b);
+    for (let x = -ex + 2; x < ex - 2; x += 0.6) if (vrandom() < 0.45) fans.push([x + (vrandom() - 0.5) * 0.1, y, ez - d]);
+  }
+  const bodies = new THREE.InstancedMesh(new THREE.CapsuleGeometry(0.19, 0.36, 3, 8), new THREE.MeshStandardMaterial({ roughness: 0.85 }), fans.length);
+  const heads = new THREE.InstancedMesh(new THREE.SphereGeometry(0.1, 10, 8), new THREE.MeshStandardMaterial({ roughness: 0.6 }), fans.length);
+  const shirts = [0xc8102e, 0xc8102e, 0x1b2f6b, 0x1b2f6b, 0xe8e8e8, 0x2f333a, 0x8a8f99, 0x404a3a, 0xd9a441, 0x5a6b82];
+  const skins = [0x5a3825, 0x7a4e33, 0x8d5a3b, 0xa8754f, 0xc89a72, 0xe0b48f];
+  const m4 = new THREE.Matrix4(), col = new THREE.Color();
+  fans.forEach((p, i) => {
+    const h = 0.92 + vrandom() * 0.16;
+    m4.makeScale(1, h, 1).setPosition(p[0], p[1] + 0.3 * h, p[2]);
+    bodies.setMatrixAt(i, m4);
+    bodies.setColorAt(i, col.setHex(shirts[(vrandom() * shirts.length) | 0]).multiplyScalar(0.55 + vrandom() * 0.45));
+    m4.makeTranslation(p[0], p[1] + 0.78 * h, p[2]);
+    heads.setMatrixAt(i, m4);
+    heads.setColorAt(i, col.setHex(skins[(vrandom() * skins.length) | 0]));
+  });
+  scene.add(bodies, heads);
+})();
+
+/* ---------- net, posts, antennas, first referee's stand ---------- */
+(function buildNet() {
+  const top = NET_H, bot = NET_H - NET.depth, hl = NET.length / 2;
+  const g = new THREE.Group();
+  // 10 cm square mesh between the bands (the cords are thinner than a pixel at any camera distance: lines, not tubes)
+  const pts = [], y0 = bot + NET.bottomBand, y1 = top - NET.topBand;
+  for (let z = -hl; z <= hl + 1e-6; z += NET.mesh) pts.push(0, y0, z, 0, y1, z);
+  for (let y = y0; y <= y1 + 1e-6; y += NET.mesh) pts.push(0, y, -hl, 0, y, hl);
+  pts.push(0, y1, -hl, 0, y1, hl);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+  g.add(new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: 0x141414 })));
+  const white = new THREE.MeshStandardMaterial({ color: 0xf4f4f0, roughness: 0.7 });
+  const band = (h, y) => { const m = new THREE.Mesh(new THREE.BoxGeometry(0.006, h, NET.length), white); m.position.set(0, y, 0); m.castShadow = true; g.add(m); };
+  band(NET.topBand, top - NET.topBand / 2);
+  band(NET.bottomBand, bot + NET.bottomBand / 2);
+  // side bands over the sidelines, and the antennas on their outer edges: 10 cm red and white stripes
+  const sc = document.createElement('canvas'); sc.width = 4; sc.height = 18 * 8;
+  const sg = sc.getContext('2d');
+  for (let k = 0; k < 18; k++) { sg.fillStyle = k % 2 ? '#f4f4f0' : '#d0202a'; sg.fillRect(0, k * 8, 4, 8); }
+  const stripes = new THREE.CanvasTexture(sc); stripes.colorSpace = THREE.SRGBColorSpace;
+  const antMat = new THREE.MeshStandardMaterial({ map: stripes, roughness: 0.4 });
+  for (const s of [1, -1]) {
+    const sb = new THREE.Mesh(new THREE.BoxGeometry(0.008, NET.depth, NET.sideBand), white);
+    sb.position.set(0, bot + NET.depth / 2, s * (HALF_W - NET.sideBand / 2)); g.add(sb);
+    const a = new THREE.Mesh(new THREE.CylinderGeometry(NET.antennaR, NET.antennaR, NET.antennaLen, 8), antMat);
+    a.position.set(0, bot + NET.antennaLen / 2, s * (HALF_W + NET.antennaR)); a.castShadow = true; g.add(a);
+  }
+  // cables to the posts
+  const cable = new THREE.BufferGeometry();
+  cable.setAttribute('position', new THREE.Float32BufferAttribute([0, top, -NET.postZ, 0, top, NET.postZ, 0, bot, -NET.postZ, 0, bot, NET.postZ], 3));
+  g.add(new THREE.LineSegments(cable, new THREE.LineBasicMaterial({ color: 0x9a9a9a })));
+  // round posts with padding
+  const steel = new THREE.MeshStandardMaterial({ color: 0xb8bcc2, roughness: 0.35, metalness: 0.7 });
+  const pad = new THREE.MeshPhysicalMaterial({ color: 0x1b2f6b, roughness: 0.55, sheen: 0.4 });
+  for (const s of [1, -1]) {
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, NET.postH, 16), steel);
+    post.position.set(0, NET.postH / 2, s * NET.postZ); post.castShadow = true; g.add(post);
+    const pp = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 1.9, 20), pad);
+    pp.position.set(0, 0.95, s * NET.postZ); pp.castShadow = true; pp.receiveShadow = true; g.add(pp);
+  }
+  // first referee's stand behind the +z post: platform, legs, front rail, steps on the far side
+  const frame = new THREE.MeshStandardMaterial({ color: 0x9aa0a8, roughness: 0.4, metalness: 0.6 });
+  const plat = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.05, 0.6), frame);
+  plat.position.set(0, STAND.y - 0.025, STAND.z); plat.castShadow = true; plat.receiveShadow = true; g.add(plat);
+  for (const lx of [-0.32, 0.32]) for (const lz of [-0.27, 0.27]) {
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, STAND.y, 8), frame);
+    leg.position.set(lx, STAND.y / 2, STAND.z + lz); leg.castShadow = true; g.add(leg);
+  }
+  const rail = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.04, 0.04), frame);
+  rail.position.set(0, STAND.y + 0.95, STAND.z - 0.3); g.add(rail);
+  for (const lx of [-0.33, 0.33]) {
+    const up = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.95, 8), frame);
+    up.position.set(lx, STAND.y + 0.475, STAND.z - 0.3); g.add(up);
+  }
+  for (let k = 1; k <= 3; k++) {
+    const st = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.04, 0.22), frame);
+    st.position.set(0, (k * STAND.y) / 4, STAND.z + 0.3 + (4 - k) * 0.2); st.castShadow = true; g.add(st);
+  }
+  scene.add(g);
+})();
+
+/* ---------- ball: panelled synthetic leather ---------- */
+function makeBallTextures() {
+  const W = 1024, H = 512;
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const b = document.createElement('canvas'); b.width = W; b.height = H;
+  const g = c.getContext('2d'), gb = b.getContext('2d');
+  gb.fillStyle = '#808080'; gb.fillRect(0, 0, W, H);
+  // six curved bands around the ball (yellow, blue, white, twice), each of three panels
+  const edge = (k, v) => (k * W) / 6 + 70 * Math.sin(v * Math.PI * 2) * (k % 2 ? 1 : -1);
+  const cols = ['#f2c230', '#1f4fa0', '#f4f3ee'];
+  for (let k = 0; k < 6; k++) {
+    g.fillStyle = cols[k % 3];
+    g.beginPath();
+    for (let y = 0; y <= H; y += 4) { const x = edge(k, y / H); y ? g.lineTo(x, y) : g.moveTo(x, y); }
+    for (let y = H; y >= 0; y -= 4) g.lineTo(edge(k + 1, y / H), y);
+    g.closePath(); g.fill();
+  }
+  for (let i = 0; i < 30000; i++) {
+    const x = vrandom() * W, y = vrandom() * H;
+    g.fillStyle = vrandom() < 0.5 ? 'rgba(0,0,0,0.05)' : 'rgba(255,255,255,0.05)';
+    g.fillRect(x, y, 1.5, 1.5);
+  }
+  const seams = (ctx, w) => {
+    ctx.lineWidth = w;
+    for (let k = 0; k < 18; k++) {
+      const kk = Math.floor(k / 3), f = (k % 3) / 3;
+      ctx.beginPath();
+      for (let y = 0; y <= H; y += 4) { const v = y / H, x = edge(kk, v) * (1 - f) + edge(kk + 1, v) * f; y ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
+      ctx.stroke();
+    }
+  };
+  g.strokeStyle = 'rgba(30,30,30,0.55)'; seams(g, 3);
+  gb.strokeStyle = '#000'; seams(gb, 6);
+  const map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace;
+  const bump = new THREE.CanvasTexture(b);
+  return { map, bump };
+}
+const ballTex = makeBallTextures();
+const ballMesh = new THREE.Mesh(new THREE.SphereGeometry(BALL_R, 48, 32), new THREE.MeshPhysicalMaterial({
+  map: ballTex.map, bumpMap: ballTex.bump, bumpScale: 1.0, roughness: 0.55, clearcoat: 0.2,
+}));
+ballMesh.castShadow = true;
+scene.add(ballMesh);
+/* =========================================================
+   Players: articulated athletes (pelvis → thigh → shin → foot,
+   spine → shoulder → upper arm → forearm → hand)
+   ========================================================= */
+// Each team's libero wears a jersey of a contrasting colour.
+const TEAMS = [
+  { name: 'HARBOR', short: 'HAR', jersey: '#c8102e', trim: '#ffffff', num: '#ffffff', outline: '#1a1a1a', shoe: 0xf5f5f5, sole: 0xc8102e,
+    libero: { jersey: '#f2f1ec', trim: '#c8102e', num: '#c8102e', outline: '#1a1a1a' } },
+  { name: 'MESA', short: 'MSA', jersey: '#f2f1ec', trim: '#1b2f6b', num: '#1b2f6b', outline: '#c9a227', shoe: 0x1b2f6b, sole: 0xf2f2f2,
+    libero: { jersey: '#1b2f6b', trim: '#c9a227', num: '#ffffff', outline: '#c9a227' } },
+];
+// The six on court, by rotation position 1-6 at the start of the set (a 5-1 system with the setter in position 1).
+// The libero has taken the back-row middle blocker's place.
+const LINEUP = [
+  [{ num: 3, role: 'setter' }, { num: 9, role: 'outside' }, { num: 11, role: 'middle' }, { num: 14, role: 'opposite' }, { num: 5, role: 'outside' }, { num: 1, role: 'libero' }],
+  [{ num: 7, role: 'setter' }, { num: 12, role: 'outside' }, { num: 18, role: 'middle' }, { num: 4, role: 'opposite' }, { num: 10, role: 'outside' }, { num: 2, role: 'libero' }],
+];
+const SKIN = [0x4a2c1d, 0x6b4128, 0x8d5a3b, 0xa8754f, 0xc89a72, 0xe2b896, 0x5d3a26];
+const HAIR = [0x0f0b09, 0x1a120d, 0x2a1d14, 0x3b2a1b, 0x0f0b09];
+
+function jerseyTexture(t, num) {
+  const c = document.createElement('canvas'); c.width = 512; c.height = 256;
+  const g = c.getContext('2d');
+  g.fillStyle = t.jersey; g.fillRect(0, 0, 512, 256);
+  for (let i = 0; i < 9000; i++) { g.fillStyle = vrandom() < 0.5 ? 'rgba(0,0,0,0.05)' : 'rgba(255,255,255,0.05)'; g.fillRect(vrandom() * 512, vrandom() * 256, 1.5, 1.5); }
+  g.fillStyle = t.trim; g.fillRect(0, 0, 512, 12);
+  g.fillRect(122, 0, 12, 256); g.fillRect(378, 0, 12, 256);
+  g.textAlign = 'center'; g.textBaseline = 'alphabetic';
+  g.font = '700 34px "Arial Narrow", Arial, sans-serif'; g.fillStyle = t.num;
+  g.fillText(t.name, 256, 84);
+  g.font = '900 104px "Arial Black", Impact, sans-serif'; g.lineWidth = 6; g.strokeStyle = t.outline;
+  for (const x of [256, 0, 512]) { g.strokeText(String(num), x, x === 256 ? 190 : 176); g.fillText(String(num), x, x === 256 ? 190 : 176); }
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8; return tex;
+}
+// referees' shirt: a plain dark polo with a white collar
+function refShirtTexture() {
+  const c = document.createElement('canvas'); c.width = 512; c.height = 256;
+  const g = c.getContext('2d');
+  g.fillStyle = '#1d2430'; g.fillRect(0, 0, 512, 256);
+  g.fillStyle = '#f2f2ef'; g.fillRect(0, 0, 512, 14);
+  for (let i = 0; i < 6000; i++) { g.fillStyle = vrandom() < 0.5 ? 'rgba(0,0,0,0.05)' : 'rgba(255,255,255,0.05)'; g.fillRect(vrandom() * 512, vrandom() * 256, 1.5, 1.5); }
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8; return tex;
+}
+function shortsTexture(t) {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 128;
+  const g = c.getContext('2d');
+  g.fillStyle = t.jersey; g.fillRect(0, 0, 256, 128);
+  g.fillStyle = t.trim; g.fillRect(0, 0, 256, 10); g.fillRect(58, 0, 12, 128); g.fillRect(186, 0, 12, 128); g.fillRect(0, 118, 256, 10);
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; return tex;
+}
+
+const geoCache = {};
+const cyl = (r0, r1, h, seg = 14) => (geoCache[`c${r0},${r1},${h}`] ||= new THREE.CylinderGeometry(r0, r1, h, seg, 1).translate(0, -h / 2, 0));
+const torsoGeo = new THREE.LatheGeometry([
+  [0.165, 0], [0.163, 0.08], [0.17, 0.2], [0.195, 0.33], [0.205, 0.44], [0.19, 0.52], [0.14, 0.575], [0.075, 0.6],
+].map(([r, y]) => new THREE.Vector2(r, y)), 40);   // full revolution: a closed shell, lit on its outside from every side
+torsoGeo.scale(1, 1, 0.66);
+const shortsGeo = new THREE.CylinderGeometry(0.205, 0.235, 0.26, 24, 1, true).translate(0, -0.05, 0).scale(1, 1, 0.74);   // short volleyball shorts
+const shoeGeo = new THREE.CapsuleGeometry(0.052, 0.17, 4, 10).rotateX(Math.PI / 2).scale(1.05, 0.72, 1);
+const soleGeo = new THREE.BoxGeometry(0.105, 0.025, 0.28);
+const headGeo = new THREE.SphereGeometry(0.108, 24, 18).scale(0.9, 1.12, 1.0);
+const hairGeo = new THREE.SphereGeometry(0.113, 24, 12, 0, Math.PI * 2, 0, Math.PI * 0.46).scale(0.92, 1.12, 1.03);
+const handGeo = new THREE.SphereGeometry(0.045, 12, 10).scale(0.75, 1.55, 0.45);
+const jointGeo = new THREE.SphereGeometry(1, 14, 10);
+
+// team < 0 builds an official: dark short-sleeved polo, dark trousers, socks and shoes. libero: the contrasting jersey
+function makeAthlete(team, num, libero = false) {
+  const ref = team < 0, t = ref ? null : libero ? { ...TEAMS[team], ...TEAMS[team].libero } : TEAMS[team];
+  const pk = ref ? (arr) => arr[(vrandom() * arr.length) | 0] : pick;   // officials' looks are cosmetic: visual RNG
+  const skin = new THREE.MeshPhysicalMaterial({ color: pk(SKIN), roughness: 0.5, sheen: 0.25, sheenColor: new THREE.Color(0xffd0b0), clearcoat: 0.08 });
+  const jersey = new THREE.MeshPhysicalMaterial({ map: ref ? refShirtTexture() : jerseyTexture(t, num), roughness: 0.8, sheen: 0.3, sheenRoughness: 0.6, sheenColor: new THREE.Color(0xffffff) });
+  const shorts = ref
+    ? new THREE.MeshPhysicalMaterial({ color: 0x2b2d33, roughness: 0.7, sheen: 0.25, sheenRoughness: 0.6, sheenColor: new THREE.Color(0x888888), side: THREE.DoubleSide })
+    : new THREE.MeshPhysicalMaterial({ map: shortsTexture(TEAMS[team]), roughness: 0.8, sheen: 0.3, sheenRoughness: 0.6, sheenColor: new THREE.Color(0xffffff), side: THREE.DoubleSide });
+  const legMat = ref ? shorts : skin;                // trousers
+  const sockMat = new THREE.MeshStandardMaterial({ color: ref ? 0x101010 : 0xf2f2f2, roughness: 0.9 });
+  const shoeMat = new THREE.MeshPhysicalMaterial({ color: ref ? 0x0c0c0c : t.shoe, roughness: 0.4, clearcoat: 0.5 });
+  const soleMat = new THREE.MeshStandardMaterial({ color: ref ? 0x1a1a1a : t.sole, roughness: 0.6 });
+  const hairMat = new THREE.MeshStandardMaterial({ color: pk(HAIR), roughness: 0.95 });
+  const kneePad = new THREE.MeshStandardMaterial({ color: 0x1a1a1c, roughness: 0.85 });
+  const meshes = [];
+  const add = (parent, geo, mat, x = 0, y = 0, z = 0, s) => {
+    const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); if (s) m.scale.set(...s);
+    m.castShadow = true; m.receiveShadow = true; parent.add(m); meshes.push(m); return m;
+  };
+  const root = new THREE.Group();
+  const pelvis = new THREE.Group(); pelvis.position.y = 1.0; root.add(pelvis);
+  add(pelvis, shortsGeo, shorts);
+  const legs = [];
+  for (const s of [1, -1]) {                         // s=1 left (+x), s=-1 right (-x) when facing +z
+    const hip = new THREE.Group(); hip.position.set(s * 0.1, -0.02, 0); pelvis.add(hip);
+    add(hip, cyl(0.088, 0.062, 0.47), legMat);
+    const knee = new THREE.Group(); knee.position.y = -0.47; hip.add(knee);
+    add(knee, jointGeo, legMat, 0, 0, 0.005, [0.06, 0.065, 0.062]);
+    add(knee, cyl(0.06, 0.04, 0.45), legMat);
+    if (!ref) add(knee, cyl(0.076, 0.07, 0.13), kneePad, 0, 0.06, 0.005);   // knee pad
+    add(knee, jointGeo, legMat, 0, -0.13, -0.025, [0.048, 0.1, 0.045]);   // calf
+    add(knee, cyl(0.047, 0.044, 0.15), sockMat, 0, -0.32, 0);
+    const ankle = new THREE.Group(); ankle.position.y = -0.46; knee.add(ankle);
+    add(ankle, shoeGeo, shoeMat, 0, -0.005, 0.05);
+    add(ankle, soleGeo, soleMat, 0, -0.035, 0.05);
+    legs.push({ hip, knee, ankle });
+  }
+  const spine = new THREE.Group(); spine.position.y = 0.06; pelvis.add(spine);
+  add(spine, torsoGeo, jersey);
+  add(spine, cyl(0.052, 0.058, 0.12), skin, 0, 0.7, 0.0);
+  const head = new THREE.Group(); head.position.set(0, 0.74, 0.01); spine.add(head);
+  add(head, headGeo, skin, 0, 0.06, 0);
+  add(head, hairGeo, hairMat, 0, 0.07, -0.006);
+  add(head, jointGeo, skin, 0, 0.04, 0.1, [0.016, 0.022, 0.02]);    // nose
+  add(head, jointGeo, skin, 0.097, 0.05, 0, [0.014, 0.026, 0.012]);  // ears
+  add(head, jointGeo, skin, -0.097, 0.05, 0, [0.014, 0.026, 0.012]);
+  const arms = [];
+  for (const s of [1, -1]) {
+    const sh = new THREE.Group(); sh.position.set(s * 0.235, 0.53, 0); spine.add(sh);
+    add(sh, jointGeo, jersey, 0, -0.01, 0, [0.07, 0.068, 0.068]);                    // shoulder, under the sleeve
+    add(sh, cyl(0.05, 0.042, 0.29), skin);
+    add(sh, cyl(0.062, 0.056, ref ? 0.15 : 0.12), jersey);           // short sleeve
+    const el = new THREE.Group(); el.position.y = -0.29; sh.add(el);
+    add(el, jointGeo, skin, 0, 0, 0, [0.043, 0.043, 0.043]);
+    add(el, cyl(0.042, 0.031, 0.26), skin);
+    add(el, handGeo, skin, 0, -0.31, 0.005);
+    arms.push({ sh, el });
+  }
+  // soft contact shadow so feet sit on the floor even without AO
+  const blob = new THREE.Mesh(new THREE.CircleGeometry(0.42, 24), contactMat);
+  blob.rotation.x = -Math.PI / 2; blob.position.y = 0.004; blob.renderOrder = 2;
+  scene.add(root, blob);
+  // ground-truth keypoints (s=1 side is the player's left)
+  const mk = (parent, x, y, z) => { const o = new THREE.Object3D(); o.position.set(x, y, z); parent.add(o); return o; };
+  const kp = {
+    head_top: mk(head, 0, 0.185, 0), head: mk(head, 0, 0.06, 0), neck: mk(spine, 0, 0.64, 0),
+    shoulder_l: arms[0].sh, shoulder_r: arms[1].sh, elbow_l: arms[0].el, elbow_r: arms[1].el,
+    wrist_l: mk(arms[0].el, 0, -0.26, 0), wrist_r: mk(arms[1].el, 0, -0.26, 0), pelvis: mk(pelvis, 0, 0, 0),
+    hip_l: legs[0].hip, hip_r: legs[1].hip, knee_l: legs[0].knee, knee_r: legs[1].knee,
+    ankle_l: legs[0].ankle, ankle_r: legs[1].ankle, toe_l: mk(legs[0].ankle, 0, -0.04, 0.17), toe_r: mk(legs[1].ankle, 0, -0.04, 0.17),
+  };
+  return { root, pelvis, spine, head, legs, arms, blob, meshes, kp };
+}
+const contactMat = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const g = c.getContext('2d'); const grd = g.createRadialGradient(64, 64, 4, 64, 64, 64);
+  grd.addColorStop(0, 'rgba(0,0,0,0.55)'); grd.addColorStop(0.5, 'rgba(0,0,0,0.25)'); grd.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = grd; g.fillRect(0, 0, 128, 128);
+  return new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false });
+})();
+/* =========================================================
+   Game state
+   ========================================================= */
+const players = [];
+for (let team = 0; team < 2; team++) LINEUP[team].forEach((m, k) => {
+  const libero = m.role === 'libero';
+  const p = {
+    team, i: k, num: m.num, role: m.role, libero, rot: k + 1, label: `${TEAMS[team].short} #${m.num}`,
+    s: libero ? rand(0.9, 0.95) : rand(0.97, 1.05),
+    pos: new THREE.Vector3(), yaw: 0, speed: 0, move: new THREE.Vector2(0, 1), target: new THREE.Vector3(),
+    stride: rng() * 6, baseY: 0, jumpY: 0, jumpV: 0, onGround: true,
+    action: 'none', actT: 0, raise: 0, crouch: 0,
+    rig: makeAthlete(team, m.num, libero),
+  };
+  p.idx = players.length;
+  p.id = `${TEAMS[team].short}-${m.num}`;
+  p.rig.meshes.forEach((mesh) => { mesh.userData.pid = p.idx; });
+  players.push(p);
+});
+// Two referees: the first on the stand at the +z post, eyes about 50 cm above the top of the net; the second on the
+// floor at the -z post, in front of the scorer's table. Line judges come later.
+const refs = [];
+for (const [k, spec] of [
+  { role: 'first_referee', s: 0.93, baseY: STAND.y, pos: [0, STAND.z], yaw: Math.PI },
+  { role: 'second_referee', s: 0.95, baseY: 0, pos: [0, -(NET.postZ + 0.5)], yaw: 0 },
+].entries()) {
+  const r = {
+    ref: true, team: -1, i: -1, num: 0, label: `Referee ${k + 1}`, s: spec.s, role: spec.role,
+    pos: new THREE.Vector3(spec.pos[0], 0, spec.pos[1]), yaw: spec.yaw, speed: 0, move: new THREE.Vector2(0, 1), target: new THREE.Vector3(),
+    stride: 1.3 + 2.1 * k, baseY: spec.baseY, jumpY: 0, jumpV: 0, onGround: true, action: 'none', actT: 0, raise: 0, crouch: 0,
+    rig: makeAthlete(-1, 0),
+  };
+  r.idx = players.length + k;
+  r.id = `REF-${k + 1}`;
+  r.rig.meshes.forEach((m) => { m.userData.pid = r.idx; });
+  refs.push(r);
+}
+const bodies = [...players, ...refs];
+const UP = new THREE.Vector3(0, 1, 0);
+const tA = new THREE.Vector3(), tB = new THREE.Vector3(), tC = new THREE.Vector3(), tD = new THREE.Vector3();
+// phase: 'serve_ready' (the server holds the ball behind the end line; no rally yet)
+const GM = { serving: 0, phase: 'serve_ready', set: 1, rotation: [1, 1], simTime: 0 };
+const BALL = { mode: 'held', holder: null, pos: new THREE.Vector3(), vel: new THREE.Vector3(), omega: new THREE.Vector3(), pass: null };
+const stats = { pts: [0, 0], sets: [0, 0] };
+
+const teamOf = (t) => players.filter((p) => p.team === t);
+const distXZ = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+function local(p, lx, ly, lz, out) {
+  const c = Math.cos(p.yaw), s = Math.sin(p.yaw);
+  lx *= p.s; lz *= p.s;
+  return out.set(p.pos.x + lx * c + lz * s, ly, p.pos.z - lx * s + lz * c);
+}
+function wrapAngle(a) { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; }
+function turnTo(p, dx, dz, dt, rate = 9) {
+  const target = Math.atan2(dx, dz);
+  p.yaw += clamp(wrapAngle(target - p.yaw), -rate * dt, rate * dt);
+  return Math.abs(wrapAngle(target - p.yaw));
+}
+
+/* ---------- formations ----------
+   Spots by rotation position, as [metres from the net, metres to the player's right when facing the net]. Both obey
+   the overlap rule at the serve: each front-row player is nearer the net than the back-row player behind them, and
+   left, middle and right keep their order in each row.
+   - Serve receive (the receiving team): five-player reception, the front-row middle close to the net.
+   - Serving team: the server behind the end line on the right, the front row at the net, the back row in defence. */
+const RECEIVE = { 1: [7.0, 2.8], 2: [3.0, 3.2], 3: [2.0, 0.5], 4: [4.5, -3.0], 5: [7.0, -2.8], 6: [7.5, 0] };
+const SERVING = { 1: [HALF_L + 1.2, 2.5], 2: [0.9, 3.0], 3: [0.9, 0], 4: [0.9, -3.0], 5: [6.0, -2.8], 6: [6.5, 0] };
+const spotOf = (team, [d, l], out) => out.set(SIDE[team] * d, 0, -SIDE[team] * l);   // facing the net, right is -SIDE * z
+const server = () => players.find((p) => p.team === GM.serving && p.rot === 1);
+
+(function setup() {
+  GM.serving = rng() < 0.5 ? 0 : 1;                  // the toss
+  for (const p of players) {
+    const serving = p.team === GM.serving;
+    spotOf(p.team, (serving ? SERVING : RECEIVE)[p.rot], p.target);
+    p.pos.copy(p.target);
+    p.yaw = -SIDE[p.team] * Math.PI / 2;               // facing the net
+    p.action = !serving ? 'ready' : p.rot === 1 ? 'serve_ready' : p.rot <= 4 ? 'block_ready' : 'ready';
+  }
+  const s = server();
+  BALL.mode = 'held'; BALL.holder = s;
+  local(s, 0.14, 1.0 * s.s, 0.36, BALL.pos);
+  emit('serve_ready', { team: TEAMS[GM.serving].short, server: s.id, set: GM.set, rotation: { [TEAMS[0].short]: GM.rotation[0], [TEAMS[1].short]: GM.rotation[1] } });
+})();
+
+/* ---------- movement ---------- */
+function moveToward(p, target, maxSpeed, dt, face) {
+  const dx = target.x - p.pos.x, dz = target.z - p.pos.z, d = Math.hypot(dx, dz);
+  const desired = d > 0.08 ? Math.min(maxSpeed, d * 2.4) : 0;
+  p.speed = lerp(p.speed, desired, 1 - Math.exp(-6 * dt));
+  if (d > 1e-3) {
+    const step = Math.min(p.speed * dt, d);
+    p.pos.x += (dx / d) * step; p.pos.z += (dz / d) * step;
+    p.move.set(dx / d, dz / d);
+  }
+  if (face) turnTo(p, face.x - p.pos.x, face.z - p.pos.z, dt, 8);
+  else if (p.speed > 0.4) turnTo(p, dx, dz, dt, 8);
+}
+function clampCourt(p) {
+  p.pos.x = clamp(p.pos.x, -HALL_X + 0.4, HALL_X - 0.4);
+  p.pos.z = clamp(p.pos.z, -HALL_Z + 0.4, HALL_Z - 0.4);
+}
+
+/* ---------- simulation step ---------- */
+// Placeholder until the rally: everyone holds their spot, the receiving team watches the server, the serving team
+// faces the net, and the server holds the ball.
+function simStep(dt) {
+  GM.simTime += dt;
+  for (const p of players) {
+    p.actT += dt;
+    const face = p.team === GM.serving ? tA.set(p.pos.x - SIDE[p.team], 0, p.pos.z) : BALL.pos;
+    moveToward(p, p.target, 3.0, dt, face);
+    clampCourt(p);
+  }
+  for (const r of refs) r.actT += dt;
+  const h = BALL.holder;
+  if (BALL.mode === 'held' && h) local(h, 0.14, 1.0 * h.s, 0.36, BALL.pos);
+  // gait phase advances on the game clock, so a seed replays identical motion
+  for (const p of bodies) p.stride += dt * (2 + p.speed * 1.9);
+}
+/* =========================================================
+   Procedural animation: pose targets blended per frame
+   ========================================================= */
+function animate(p, dt) {
+  const r = p.rig;
+  const a = clamp(p.speed / 5, 0, 1);
+  const sn = Math.sin(p.stride), cs = Math.cos(p.stride);
+
+  // locomotion base
+  let thighL = -sn * 0.8 * a, thighR = sn * 0.8 * a;
+  let kneeL = 0.12 + a * 1.25 * Math.max(0, cs), kneeR = 0.12 + a * 1.25 * Math.max(0, -cs);
+  let shLx = sn * 0.65 * a, shRx = -sn * 0.65 * a, shLz = 0.08, shRz = -0.08;
+  let elL = -0.25 - 0.85 * a, elR = -0.25 - 0.85 * a;
+  let lean = 0.08 + 0.18 * a, drop = 0.03 * a - 0.035 * a * Math.abs(cs), headX = -lean * 0.6;
+  if (p.action === 'ready') {                          // serve receive and defence: low, weight forward, arms out in front
+    const sway = 0.015 * Math.sin(p.stride * 0.6);    // a slight shift of weight, on the game clock
+    thighL = thighR = -0.75; kneeL = kneeR = 1.15; lean = 0.38; drop = 0.2 + sway; headX = -0.3;
+    shLx = shRx = -0.55; elL = elR = -0.35; shLz = 0.2; shRz = -0.2;
+  }
+  if (p.action === 'block_ready') {                    // at the net: upright, knees bent a little, hands up in front
+    thighL = thighR = -0.2; kneeL = kneeR = 0.4; lean = 0.04; drop = 0.05; headX = 0;
+    shLx = shRx = -1.25; elL = elR = -1.6; shLz = 0.3; shRz = -0.3;
+  }
+  if (p.action === 'serve_ready') {                    // the server: ball in the left hand at the waist
+    lean = 0.08; headX = -0.05;
+    shLx = -0.75; elL = -0.85; shLz = 0.05;
+    shRx = 0.1; elR = -0.25; shRz = -0.1;
+  }
+  if (!p.onGround) {                                   // tuck legs a little in the air
+    const tuck = clamp(p.jumpY * 1.5, 0, 0.6);
+    kneeL = Math.max(kneeL, tuck); kneeR = Math.max(kneeR, tuck * 0.8);
+    thighL = Math.min(thighL, -tuck * 0.5); thighR = Math.min(thighR, -tuck * 0.4);
+  }
+
+  const k = 1 - Math.exp(-18 * dt);
+  const L = r.legs[0], R = r.legs[1], AL = r.arms[0], AR = r.arms[1];
+  L.hip.rotation.x = lerp(L.hip.rotation.x, thighL, k); R.hip.rotation.x = lerp(R.hip.rotation.x, thighR, k);
+  L.knee.rotation.x = lerp(L.knee.rotation.x, kneeL, k); R.knee.rotation.x = lerp(R.knee.rotation.x, kneeR, k);
+  L.ankle.rotation.x = -(L.hip.rotation.x + L.knee.rotation.x) * 0.8; R.ankle.rotation.x = -(R.hip.rotation.x + R.knee.rotation.x) * 0.8;
+  AL.sh.rotation.x = lerp(AL.sh.rotation.x, shLx, k); AR.sh.rotation.x = lerp(AR.sh.rotation.x, shRx, k);
+  AL.sh.rotation.z = lerp(AL.sh.rotation.z, shLz, k); AR.sh.rotation.z = lerp(AR.sh.rotation.z, shRz, k);
+  AL.el.rotation.x = lerp(AL.el.rotation.x, elL, k); AR.el.rotation.x = lerp(AR.el.rotation.x, elR, k);
+  r.spine.rotation.x = lerp(r.spine.rotation.x, lean, k);
+  r.head.rotation.x = lerp(r.head.rotation.x, headX, k);
+  r.pelvis.position.y = lerp(r.pelvis.position.y, 1.0 - drop, k);
+  r.root.position.set(p.pos.x, p.baseY + p.jumpY, p.pos.z);
+  r.root.rotation.y = p.yaw;
+  r.root.scale.setScalar(p.s);
+  r.blob.position.set(p.pos.x, p.baseY + 0.004, p.pos.z);
+  const bs = 1 + p.jumpY * 0.8;
+  r.blob.scale.set(bs, bs, 1);
+}
+/* =========================================================
+   Cameras
+   ========================================================= */
+// End High: on the -x end wall, above the free zone, the whole court in view. Sideline: on the -z wall above the
+// scorer's table, 3 m off centre so the post and the second referee don't block the middle, the whole court in view. Player Follow: behind whoever has the ball. Top-Down: under the ceiling.
+const DEFAULTS = [
+  { name: 'End High', pos: [-(HALL_X - 0.3), 7.0, 0], target: [-1, 0, 0], fov: 46, track: false, follow: false, subject: 'handler', res: [1280, 720] },
+  { name: 'Sideline', pos: [3, 6.0, -(HALL_Z - 0.3)], target: [0, 0.5, 0], fov: 60, track: false, follow: false, subject: 'handler', res: [1280, 720] },
+  { name: 'Player Follow', pos: [-3.8, 2.4, 2.2], target: [0, 1.4, 0], fov: 55, track: false, follow: true, subject: 'handler', res: [1280, 720] },
+  { name: 'Top-Down', pos: [0, HALL.h - 0.4, 0], target: [0, 0, 0], fov: 76, track: false, follow: false, subject: 'handler', res: [1280, 720] },
+];
+const clone = (o) => JSON.parse(JSON.stringify(o));
+const cams = DEFAULTS.map((d) => ({
+  ...clone(d),
+  cam: new THREE.PerspectiveCamera(d.fov, d.res[0] / d.res[1], 0.05, 220),
+  sPos: new THREE.Vector3(), sTgt: new THREE.Vector3(), primed: false,
+}));
+document.querySelectorAll('#camsel button span, .tile .tile-meta b').forEach((el) => { el.textContent = cams[+el.closest('[data-cam]').dataset.cam].name; });
+let sel = 0;
+let lastHandler = players[0];
+function subjectOf(c) {
+  if (c.subject === 'handler') {
+    const h = BALL.holder || (BALL.pass && BALL.pass.to) || null;
+    if (h) lastHandler = h;
+    return lastHandler;
+  }
+  return players[c.subject] || players[0];
+}
+function desired(c, outPos, outTgt) {
+  const sp = subjectOf(c).pos;
+  if (c.follow) outPos.set(sp.x + c.pos[0], c.pos[1], sp.z + c.pos[2]);
+  else outPos.fromArray(c.pos);
+  if (c.track) { outTgt.copy(BALL.pos); outTgt.y = Math.min(outTgt.y, 2.5); }   // operators don't tilt up into the rafters on a high arc
+  else if (c.follow) outTgt.set(sp.x + c.target[0], c.target[1], sp.z + c.target[2]);
+  else outTgt.fromArray(c.target);
+}
+function updateCameras(dt) {
+  for (const c of cams) {
+    desired(c, tA, tB);
+    if (!c.primed) { c.sPos.copy(tA); c.sTgt.copy(tB); c.primed = true; }
+    const kP = c.follow ? 1 - Math.exp(-3.5 * dt) : 1;
+    const kT = c.track || c.follow ? 1 - Math.exp(-5 * dt) : 1;
+    c.sPos.lerp(tA, kP);
+    c.sTgt.lerp(tB, kT);
+    const cam = c.cam;
+    cam.position.copy(c.sPos);
+    const dir = tC.subVectors(c.sTgt, c.sPos);
+    const len = dir.length();
+    if (len > 1e-4) {
+      cam.up.set(0, 1, 0);
+      if (Math.abs(dir.y / len) > 0.985) cam.up.set(0, 0, -1);
+      cam.lookAt(c.sTgt);
+    }
+    cam.fov = c.fov;
+    cam.aspect = c.res[0] / c.res[1];
+    cam.updateProjectionMatrix();
+    cam.updateMatrixWorld();
+  }
+}
+
+/* =========================================================
+   Rendering
+   ========================================================= */
+let quality = 'cinematic';
+// A pipeline renders one camera at its exact output resolution: scene → AO → bloom → tone map / sRGB.
+function makePipeline(w, h) {
+  const rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: 4 });
+  const composer = new EffectComposer(renderer, rt);
+  composer.setPixelRatio(1);
+  composer.setSize(w, h);
+  const renderPass = new RenderPass(scene, cams[0].cam);
+  const gtao = new GTAOPass(scene, cams[0].cam, w, h);
+  gtao.updateGtaoMaterial({ radius: 0.45, distanceExponent: 1.5, thickness: 1.2, scale: 1.1, samples: 16 });
+  gtao.blendIntensity = 0.75;
+  const bloom = new UnrealBloomPass(new THREE.Vector2(w, h), 0.28, 0.55, 0.92);
+  composer.addPass(renderPass);
+  composer.addPass(gtao);
+  composer.addPass(bloom);
+  composer.addPass(new OutputPass());
+  return {
+    composer, renderPass, gtao, bloom,
+    dispose() { composer.renderTarget1.dispose(); composer.renderTarget2.dispose(); gtao.dispose(); bloom.dispose(); },
+  };
+}
+function runPipeline(pipe, cam, cine) {
+  pipe.gtao.enabled = cine; pipe.bloom.enabled = cine;
+  pipe.renderPass.camera = cam; pipe.gtao.camera = cam;
+  reflector.visible = cine; reflectArmed = true;
+  pipe.composer.render();
+  reflector.visible = false;
+}
+const mainPipe = makePipeline(1280, 720);
+const composer = mainPipe.composer;
+let composerSize = '1280x720';
+
+const blitCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+const blitMat = new THREE.ShaderMaterial({
+  uniforms: { tMap: { value: null }, uRes: { value: new THREE.Vector2(1, 1) }, uNearest: { value: 0 } },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+  fragmentShader: `uniform sampler2D tMap; uniform vec2 uRes; uniform float uNearest; varying vec2 vUv;
+    void main(){ vec2 uv = mix(vUv, (floor(vUv * uRes) + 0.5) / uRes, uNearest); gl_FragColor = texture2D(tMap, uv); }`,
+  depthTest: false, depthWrite: false,
+});
+const blitScene = new THREE.Scene();
+blitScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), blitMat));
+
+const tiles = [...returnsEl.querySelectorAll('.tile')];
+const tileViews = tiles.map((t) => t.querySelector('.tile-view'));
+let stageSize = [0, 0];
+const fit = (r, a) => { let w = r.width, h = r.width / a; if (h > r.height) { h = r.height; w = h * a; } return { w: Math.floor(w), h: Math.floor(h), x: r.left + (r.width - w) / 2, y: r.top + (r.height - h) / 2 }; };
+
+function render() {
+  const W = stageEl.clientWidth, H = stageEl.clientHeight;
+  if (W !== stageSize[0] || H !== stageSize[1]) { renderer.setSize(W, H); stageSize = [W, H]; }
+  const c = cams[sel];
+  const key = `${c.res[0]}x${c.res[1]}`;
+  if (key !== composerSize) { composer.setSize(c.res[0], c.res[1]); composerSize = key; }
+
+  renderer.shadowMap.needsUpdate = true;
+  runPipeline(mainPipe, c.cam, quality === 'cinematic');
+
+  renderer.setRenderTarget(null);
+  renderer.setScissorTest(false);
+  renderer.setClearColor(0x000000, 0);
+  renderer.clear();
+  renderer.setScissorTest(true);
+  const base = stageEl.getBoundingClientRect();
+
+  tileViews.forEach((v, i) => {
+    const r = v.getBoundingClientRect();
+    const cc = cams[i];
+    const f = fit({ left: r.left - base.left, top: r.top - base.top, width: r.width, height: r.height }, cc.res[0] / cc.res[1]);
+    const y = H - f.y - f.h;
+    renderer.setViewport(f.x, y, f.w, f.h);
+    renderer.setScissor(f.x, y, f.w, f.h);
+    renderer.render(scene, cc.cam);
+  });
+
+  const pr = programEl.getBoundingClientRect();
+  const f = fit({ left: pr.left - base.left + 1, top: pr.top - base.top + 1, width: pr.width - 2, height: pr.height - 2 }, c.res[0] / c.res[1]);
+  blitMat.uniforms.tMap.value = composer.readBuffer.texture;
+  blitMat.uniforms.uRes.value.set(c.res[0], c.res[1]);
+  blitMat.uniforms.uNearest.value = c.res[0] < f.w * 0.7 ? 1 : 0;
+  const y = H - f.y - f.h;
+  renderer.setViewport(f.x, y, f.w, f.h);
+  renderer.setScissor(f.x, y, f.w, f.h);
+  renderer.render(blitScene, blitCam);
+  renderer.setScissorTest(false);
+  $('ov-disp').textContent = `Rendering ${c.res[0]}×${c.res[1]} → shown at ${f.w}×${f.h}`;
+}
+
+/* =========================================================
+   UI
+   ========================================================= */
+const fmt = (v) => (Math.round(v * 100) / 100).toFixed(2);
+const mm = (fov) => 12 / Math.tan((fov * Math.PI) / 360);
+const gcd = (a, b) => (b ? gcd(b, a % b) : a);
+function aspectLabel(w, h) {
+  const known = { '16:9': 16 / 9, '4:3': 4 / 3, '21:9': 21 / 9, '1:1': 1, '9:16': 9 / 16 };
+  for (const [k, v] of Object.entries(known)) if (Math.abs(w / h - v) < 0.012) return k;
+  const g = gcd(w, h); const a = w / g, b = h / g;
+  return a <= 64 && b <= 64 ? `${a}:${b}` : `${(w / h).toFixed(3)}:1`;
+}
+function buildRows(container, prefix) {
+  return ['x', 'y', 'z'].map((a) => {
+    const row = document.createElement('div');
+    row.className = 'srow';
+    row.innerHTML = `<label class="ax-${a}" for="${prefix}-${a}-r">${a.toUpperCase()}</label>` +
+      `<input type="range" id="${prefix}-${a}-r" step="0.05"><input type="number" id="${prefix}-${a}-n" step="0.05" inputmode="decimal">`;
+    container.appendChild(row);
+    return { range: row.children[1], num: row.children[2] };
+  });
+}
+const posRows = buildRows($('pos-rows'), 'pos');
+const tgtRows = buildRows($('tgt-rows'), 'tgt');
+function bindVec(rows, key) {
+  rows.forEach((r, i) => {
+    r.range.addEventListener('input', () => { const v = parseFloat(r.range.value); cams[sel][key][i] = v; r.num.value = fmt(v); });
+    r.num.addEventListener('change', () => {
+      let v = parseFloat(r.num.value);
+      if (!isFinite(v)) v = cams[sel][key][i];
+      v = clamp(v, +r.range.min, +r.range.max);
+      cams[sel][key][i] = v; r.range.value = v; r.num.value = fmt(v);
+    });
+  });
+}
+bindVec(posRows, 'pos');
+bindVec(tgtRows, 'target');
+const RANGES = {
+  world: { pos: [[-32, 32], [0.2, 40], [-32, 32]], target: [[-16, 16], [0, 10], [-10, 10]] },
+  follow: { pos: [[-15, 15], [0.2, 20], [-15, 15]], target: [[-6, 6], [0, 5], [-6, 6]] },
+};
+function setRows(rows, values, ranges) {
+  rows.forEach((r, i) => {
+    r.range.min = r.num.min = ranges[i][0];
+    r.range.max = r.num.max = ranges[i][1];
+    r.range.value = values[i];
+    r.num.value = fmt(values[i]);
+  });
+}
+const subjectSel = $('subject');
+subjectSel.innerHTML = '<option value="handler">Whoever has the ball</option>' +
+  players.map((p, i) => `<option value="${i}">${TEAMS[p.team].name} #${p.num}</option>`).join('');
+
+function syncPanel() {
+  const c = cams[sel];
+  document.querySelectorAll('#camsel button').forEach((b) => b.setAttribute('aria-pressed', String(+b.dataset.cam === sel)));
+  tiles.forEach((t, i) => t.classList.toggle('is-live', i === sel));
+  $('tg-follow').checked = c.follow;
+  $('tg-track').checked = c.track;
+  $('subject-field').hidden = !c.follow;
+  subjectSel.value = String(c.subject);
+  const R = c.follow ? RANGES.follow : RANGES.world;
+  $('pos-title').textContent = c.follow ? 'Offset from player' : 'Position';
+  $('pos-unit').textContent = c.follow ? 'metres, relative' : 'metres, world';
+  $('tgt-title').textContent = c.track ? 'Look-at target' : c.follow ? 'Aim offset' : 'Look-at target';
+  $('tgt-unit').textContent = c.track ? 'live ball position' : c.follow ? 'metres, relative' : 'metres, world';
+  setRows(posRows, c.pos, R.pos);
+  if (c.track) setRows(tgtRows, BALL.pos.toArray(), RANGES.world.target);
+  else setRows(tgtRows, c.target, R.target);
+  tgtRows.forEach((r) => { r.range.disabled = r.num.disabled = c.track; });
+  $('tgt-note').hidden = !c.track;
+  $('fov-r').value = c.fov; $('fov-n').value = c.fov;
+  syncOutput();
+}
+function syncOutput() {
+  const c = cams[sel], [w, h] = c.res, al = aspectLabel(w, h);
+  document.querySelectorAll('#aspect button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.ar === al)));
+  const short = Math.min(w, h);
+  const preset = [...$('res-preset').options].find((o) => +o.value === short && ['16:9', '4:3', '21:9', '1:1', '9:16'].includes(al));
+  $('res-preset').value = preset ? preset.value : 'custom';
+  $('res-w').value = w; $('res-h').value = h;
+  $('res-readout').textContent = `${w} × ${h} px · ${al} · ${((w * h) / 1e6).toFixed(2)} MP`;
+  $('fov-mm').textContent = `≈ ${Math.round(mm(c.fov))} mm equiv.`;
+}
+function selectCam(i) { sel = i; syncPanel(); }
+document.querySelectorAll('#camsel button').forEach((b) => b.addEventListener('click', () => selectCam(+b.dataset.cam)));
+tiles.forEach((t) => t.addEventListener('click', () => selectCam(+t.dataset.cam)));
+
+$('tg-track').addEventListener('change', (e) => {
+  const c = cams[sel];
+  if (!e.target.checked) {
+    const t = c.sTgt, sp = subjectOf(c).pos;
+    c.target = c.follow ? [t.x - sp.x, t.y, t.z - sp.z] : [t.x, t.y, t.z];
+    const R = c.follow ? RANGES.follow.target : RANGES.world.target;
+    c.target = c.target.map((v, i) => +clamp(v, R[i][0], R[i][1]).toFixed(2));
+  }
+  c.track = e.target.checked;
+  syncPanel();
+});
+$('tg-follow').addEventListener('change', (e) => {
+  const c = cams[sel], on = e.target.checked, sp = subjectOf(c).pos, s = on ? -1 : 1;
+  c.pos = [c.pos[0] + s * sp.x, c.pos[1], c.pos[2] + s * sp.z];
+  if (!c.track) c.target = [c.target[0] + s * sp.x, c.target[1], c.target[2] + s * sp.z];
+  c.follow = on;
+  const R = on ? RANGES.follow : RANGES.world;
+  c.pos = c.pos.map((v, i) => +clamp(v, R.pos[i][0], R.pos[i][1]).toFixed(2));
+  if (!c.track) c.target = c.target.map((v, i) => +clamp(v, R.target[i][0], R.target[i][1]).toFixed(2));
+  syncPanel();
+});
+subjectSel.addEventListener('change', () => {
+  const v = subjectSel.value;
+  cams[sel].subject = v === 'handler' ? 'handler' : +v;
+});
+$('fov-r').addEventListener('input', () => { cams[sel].fov = +$('fov-r').value; $('fov-n').value = cams[sel].fov; syncOutput(); });
+$('fov-n').addEventListener('change', () => {
+  let v = parseFloat($('fov-n').value); if (!isFinite(v)) v = cams[sel].fov;
+  cams[sel].fov = clamp(Math.round(v), 5, 120); $('fov-r').value = $('fov-n').value = cams[sel].fov; syncOutput();
+});
+function setResFrom(arStr, short) {
+  const [a, b] = arStr.split(':').map(Number), r = a / b;
+  let w, h;
+  if (r >= 1) { h = short; w = Math.round((h * r) / 2) * 2; } else { w = short; h = Math.round(w / r / 2) * 2; }
+  cams[sel].res = [w, h];
+  syncOutput();
+}
+document.querySelectorAll('#aspect button').forEach((b) => b.addEventListener('click', () => setResFrom(b.dataset.ar, Math.min(...cams[sel].res))));
+$('res-preset').addEventListener('change', () => {
+  const v = $('res-preset').value;
+  if (v === 'custom') { $('res-w').focus(); return; }
+  const al = aspectLabel(...cams[sel].res);
+  setResFrom(['16:9', '4:3', '21:9', '1:1', '9:16'].includes(al) ? al : '16:9', +v);
+});
+for (const id of ['res-w', 'res-h']) $(id).addEventListener('change', () => {
+  const w = clamp(Math.round(+$('res-w').value || cams[sel].res[0]), 64, 3840);
+  const h = clamp(Math.round(+$('res-h').value || cams[sel].res[1]), 64, 3840);
+  cams[sel].res = [w, h];
+  syncOutput();
+});
+$('btn-reset').addEventListener('click', () => {
+  const keepRes = cams[sel].res;
+  Object.assign(cams[sel], clone(DEFAULTS[sel]));
+  if (REC.active) cams[sel].res = keepRes;      // output size stays locked while recording
+  cams[sel].primed = false;
+  syncPanel();
+});
+$('btn-copy').addEventListener('click', () => {
+  const c = cams[sel];
+  const data = { camera: `CAM ${sel + 1} ${c.name}`, followPlayer: c.follow ? (c.subject === 'handler' ? 'ball handler' : players[c.subject].label) : false, trackBall: c.track, position: c.pos, target: c.track ? 'ball' : c.target, fov: c.fov, aspect: aspectLabel(...c.res), resolution: c.res };
+  const text = JSON.stringify(data, null, 2);
+  const msg = $('copy-msg');
+  const done = (t) => { msg.textContent = t; setTimeout(() => { msg.textContent = 'Space pauses · click a return monitor to take it to program'; }, 2200); };
+  try {
+    navigator.clipboard.writeText(text).then(() => done(`Copied CAM ${sel + 1} settings as JSON`), () => done('Clipboard blocked here. Settings logged to the console.'));
+  } catch { done('Clipboard blocked here. Settings logged to the console.'); }
+  console.log(text);
+});
+
+let paused = false, speed = 1;
+function setPaused(p) { paused = p; $('btn-pause').textContent = p ? 'Play' : 'Pause'; }
+$('btn-pause').addEventListener('click', () => setPaused(!paused));
+$('quality').addEventListener('change', (e) => { quality = e.target.value; });
+document.querySelectorAll('#speed button').forEach((b) => b.addEventListener('click', () => {
+  speed = +b.dataset.speed;
+  document.querySelectorAll('#speed button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+}));
+window.addEventListener('keydown', (e) => {
+  if (e.target.closest && e.target.closest('input, select, textarea')) return;
+  if (e.key >= '1' && e.key <= '4') selectCam(+e.key - 1);
+  else if (e.code === 'Space') { e.preventDefault(); setPaused(!paused); }
+});
+
+let callTimer = 0;
+function callout(text, miss) {
+  const el = $('ov-call');
+  el.textContent = text;
+  el.classList.toggle('miss', miss);
+  el.classList.add('show');
+  callTimer = 1.8;
+}
+function renderStats() {
+  $('st-h').textContent = $('bug-hs').textContent = stats.pts[0];
+  $('st-a').textContent = $('bug-as').textContent = stats.pts[1];
+  $('st-set').textContent = GM.set;
+  $('st-sets').textContent = `${stats.sets[0]}–${stats.sets[1]}`;
+  $('st-serve').textContent = TEAMS[GM.serving].short;
+}
+function timecode(t) {
+  const f = Math.floor(t * 30), ff = f % 30, s = Math.floor(f / 30);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${p(Math.floor(s / 3600))}:${p(Math.floor(s / 60) % 60)}:${p(s % 60)}:${p(ff)}`;
+}
+let frameNo = 0;
+function updateOverlay(dt) {
+  const c = cams[sel];
+  $('ov-cam').textContent = `CAM ${sel + 1} · ${c.name}`;
+  $('ov-tc').textContent = timecode(GM.simTime);
+  $('ov-spec').textContent = `${c.res[0]} × ${c.res[1]} · ${aspectLabel(...c.res)} · FOV ${c.fov}° · ${Math.round(mm(c.fov))} mm`;
+  $('bug-h').classList.toggle('on', GM.serving === 0);   // the dot marks the serving team
+  $('bug-a').classList.toggle('on', GM.serving === 1);
+  if (REC.active) {
+    $('ov-rec').hidden = false;
+    $('ov-rec').textContent = `● REC  ${(REC.frame / REC.fps).toFixed(1)} s · frame ${REC.frame}`;
+    if (frameNo % 6 === 0) $('rec-readout').textContent = `Recording ${REC.tracks.length} camera${REC.tracks.length > 1 ? 's' : ''} at ${REC.fps} fps, ${REC.shutter}° shutter · frame ${REC.frame} of ${REC.maxFrames} · ${(REC.frame / REC.fps).toFixed(1)} s`;
+  } else $('ov-rec').hidden = true;
+  if (frameNo % 15 === 0) updateMqReadout();
+  if (callTimer > 0) { callTimer -= dt; if (callTimer <= 0) $('ov-call').classList.remove('show'); }
+  if (++frameNo % 6 === 0) {
+    tiles.forEach((t, i) => { t.querySelector('.tile-meta span').textContent = `${cams[i].res[0]}×${cams[i].res[1]} · ${cams[i].fov}°`; });
+    if (c.track) tgtRows.forEach((r, i) => { const v = BALL.pos.getComponent(i); r.num.value = fmt(v); r.range.value = v; });
+  }
+}
+
+/* =========================================================
+   Ground truth: world state, camera calibration, per-camera 2D labels
+   ========================================================= */
+const KP_NAMES = ['head_top', 'head', 'neck', 'shoulder_l', 'shoulder_r', 'elbow_l', 'elbow_r', 'wrist_l', 'wrist_r', 'pelvis', 'hip_l', 'hip_r', 'knee_l', 'knee_r', 'ankle_l', 'ankle_r', 'toe_l', 'toe_r'];
+const OCC_KPS = ['head', 'pelvis', 'knee_l', 'knee_r'];
+const v3 = (v) => [r4(v.x), r4(v.y), r4(v.z)];
+const tW = new THREE.Vector3(), tP = new THREE.Vector3(), tR = new THREE.Vector3(), tC2 = new THREE.Vector3();
+const ray = new THREE.Raycaster();
+
+function emit(type, data) {
+  const e = { type, seq: ++eventSeq, session: SESSION, frame: REC.active ? REC.frame : Math.floor(GM.simTime * MQ.rate), t: r4(GM.simTime), ...data };
+  if (REC.active || REC.stopping) REC.events.push(JSON.stringify(e));
+  if (eventLog) eventLog.push(e);
+  mqttPub('events', e, 1);
+}
+function playerState(p) {
+  p.rig.root.updateMatrixWorld(true);
+  const keypoints = {};
+  for (const n of KP_NAMES) keypoints[n] = v3(p.rig.kp[n].getWorldPosition(tW));
+  return {
+    id: p.id, track: p.idx, team: TEAMS[p.team].short, number: p.num, role: p.role, libero: p.libero, rotation_position: p.rot,
+    height_m: r4(1.98 * p.s),
+    pos: [r4(p.pos.x), r4(p.jumpY), r4(p.pos.z)],
+    vel: [r4(p.move.x * p.speed), r4(p.onGround ? 0 : p.jumpV), r4(p.move.y * p.speed)],
+    yaw: r4(p.yaw), speed: r4(p.speed), action: p.action, airborne: !p.onGround, has_ball: BALL.holder === p,
+    keypoints,
+  };
+}
+function refState(r) {
+  r.rig.root.updateMatrixWorld(true);
+  const keypoints = {};
+  for (const n of KP_NAMES) keypoints[n] = v3(r.rig.kp[n].getWorldPosition(tW));
+  return {
+    id: r.id, track: r.idx, role: r.role, height_m: r4(1.98 * r.s),
+    pos: [r4(r.pos.x), r4(r.baseY), r4(r.pos.z)], vel: [r4(r.move.x * r.speed), 0, r4(r.move.y * r.speed)],
+    yaw: r4(r.yaw), speed: r4(r.speed), keypoints,
+  };
+}
+function projectPt(cam, w, h, v, out) {
+  tP.copy(v).applyMatrix4(cam.matrixWorldInverse);
+  out[2] = -tP.z;                                   // depth along the optical axis
+  tP.applyMatrix4(cam.projectionMatrix);
+  out[0] = ((tP.x + 1) / 2) * w;
+  out[1] = ((1 - tP.y) / 2) * h;
+  return out;
+}
+function occluded(cam, point, selfPid) {
+  const dir = tR.subVectors(point, cam.position), dist = dir.length();
+  if (dist < 0.1) return false;
+  dir.multiplyScalar(1 / dist);
+  ray.set(cam.position, dir);
+  ray.near = 0; ray.far = dist - 0.06;
+  for (const q of bodies) {
+    if (q.idx === selfPid) continue;
+    // cheap reject: closest approach of the ray to this player's body centre
+    const c = tC2.set(q.pos.x, q.baseY + q.jumpY + q.s, q.pos.z).sub(cam.position);
+    const along = c.dot(dir);
+    if (along < -1.2 || along > ray.far + 1.2 || c.lengthSq() - along * along > 1.3 * 1.3) continue;
+    if (ray.intersectObjects(q.rig.meshes, false).length) return true;
+  }
+  return false;
+}
+function annotate(cam, w, h, fy) {
+  const pt = [0, 0, 0], near = cam.near, out = { players: [], referees: [], ball: null };
+  const clip = (x0, y0, x1, y1) => [clamp(x0, 0, w), clamp(y0, 0, h), clamp(x1, 0, w), clamp(y1, 0, h)];
+  for (const p of bodies) {
+    const list = p.ref ? out.referees : out.players;
+    p.rig.root.updateMatrixWorld(true);
+    const kp2 = [];
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, dsum = 0, n = 0;
+    for (const name of KP_NAMES) {
+      projectPt(cam, w, h, p.rig.kp[name].getWorldPosition(tW), pt);
+      const front = pt[2] > near;
+      const inImg = front && pt[0] >= 0 && pt[0] < w && pt[1] >= 0 && pt[1] < h;
+      kp2.push(front ? [r1(pt[0]), r1(pt[1]), inImg ? 2 : 1] : [0, 0, 0]);
+      if (front) { x0 = Math.min(x0, pt[0]); y0 = Math.min(y0, pt[1]); x1 = Math.max(x1, pt[0]); y1 = Math.max(y1, pt[1]); dsum += pt[2]; n++; }
+    }
+    if (!n) { list.push({ id: p.id, track: p.idx, in_frame: false }); continue; }
+    const depth = dsum / n, pad = (fy * 0.12) / depth;     // ~12 cm of body around the skeleton
+    x0 -= pad; y0 -= pad; x1 += pad; y1 += pad * 0.4;
+    const [cx0, cy0, cx1, cy1] = clip(x0, y0, x1, y1);
+    const inFrame = cx1 - cx0 > 1 && cy1 - cy0 > 1;
+    let occ = 0;
+    if (inFrame) for (const k of OCC_KPS) if (occluded(cam, p.rig.kp[k].getWorldPosition(tW), p.idx)) occ++;
+    list.push({
+      id: p.id, track: p.idx, in_frame: inFrame, truncated: inFrame && (cx0 !== x0 || cy0 !== y0 || cx1 !== x1 || cy1 !== y1),
+      bbox: inFrame ? [r1(cx0), r1(cy0), r1(cx1 - cx0), r1(cy1 - cy0)] : null, bbox_unclipped: [r1(x0), r1(y0), r1(x1 - x0), r1(y1 - y0)],
+      depth_m: r4(depth), occlusion: occ / OCC_KPS.length, keypoints_2d: kp2,
+    });
+  }
+  projectPt(cam, w, h, BALL.pos, pt);
+  if (pt[2] > near) {
+    const rp = (fy * BALL_R) / pt[2];
+    const [cx0, cy0, cx1, cy1] = clip(pt[0] - rp, pt[1] - rp, pt[0] + rp, pt[1] + rp);
+    const inFrame = cx1 - cx0 > 0.5 && cy1 - cy0 > 0.5;
+    out.ball = { in_frame: inFrame, center: [r1(pt[0]), r1(pt[1])], radius_px: r1(rp), bbox: [r1(cx0), r1(cy0), r1(cx1 - cx0), r1(cy1 - cy0)], depth_m: r4(pt[2]), occluded: inFrame ? occluded(cam, BALL.pos, -1) : null };
+  } else out.ball = { in_frame: false };
+  return out;
+}
+function cameraState(i, withAnnotations) {
+  const c = cams[i], cam = c.cam, [w, h] = c.res;
+  const fy = h / 2 / Math.tan((cam.fov * Math.PI) / 360);
+  const e = cam.matrixWorldInverse.elements;          // column-major, OpenGL camera (looks down -z, y up)
+  const out = {
+    id: i + 1, name: c.name, width: w, height: h, fov_y: c.fov,
+    K: [[r4(fy), 0, w / 2], [0, r4(fy), h / 2], [0, 0, 1]],
+    R: [[e[0], e[4], e[8]], [-e[1], -e[5], -e[9]], [-e[2], -e[6], -e[10]]].map((row) => row.map(r6)),   // OpenCV: x right, y down, z forward
+    t: [r6(e[12]), r6(-e[13]), r6(-e[14])],
+    position: v3(cam.position), quaternion: [r6(cam.quaternion.x), r6(cam.quaternion.y), r6(cam.quaternion.z), r6(cam.quaternion.w)],
+    follow: c.follow ? (c.subject === 'handler' ? 'ball_handler' : players[c.subject].id) : null, track_ball: c.track,
+  };
+  if (withAnnotations) out.annotations = annotate(cam, w, h, fy);
+  return out;
+}
+function snapshot(frame, withAnnotations) {
+  const byTeam = (a) => ({ [TEAMS[0].short]: a[0], [TEAMS[1].short]: a[1] });
+  return {
+    session: SESSION, seed: SEED, frame, t: r4(GM.simTime), wall_ms: Date.now(),
+    sport: 'volleyball', phase: GM.phase, serving: TEAMS[GM.serving].short, set: GM.set,
+    score: byTeam(stats.pts), sets: byTeam(stats.sets), rotation: byTeam(GM.rotation), court_side: byTeam(SIDE),
+    ball: {
+      pos: v3(BALL.pos), vel: BALL.mode === 'free' ? v3(BALL.vel) : null, state: BALL.mode,
+      holder: BALL.holder ? BALL.holder.id : null,
+    },
+    players: players.map(playerState),
+    referees: refs.map(refState),
+    cameras: cams.map((_, i) => cameraState(i, withAnnotations)),
+  };
+}
+
+/* =========================================================
+   MQTT publisher (MQTT over WebSockets)
+   ========================================================= */
+const topic = (t) => `${MQ.prefix}/${t}`;
+function statusPayload(online) {
+  return {
+    online, session: SESSION, seed: SEED, rate_hz: MQ.rate, recording: REC.active,
+    teams: TEAMS.map((t, ti) => ({ short: t.short, name: t.name, players: teamOf(ti).map((p) => p.id) })),
+    referees: refs.map((r) => r.id),
+    cameras: cams.map((c, i) => ({ id: i + 1, name: c.name })),
+  };
+}
+function mqttPub(t, obj, qos = 0) {
+  if (!MQ.client || !MQ.client.connected) return;
+  MQ.client.publish(topic(t), JSON.stringify(obj), { qos });
+  MQ.sent++;
+}
+function mqttFrame(snap) {
+  if (!MQ.client || !MQ.client.connected) return;
+  const head = { session: snap.session, frame: snap.frame, t: snap.t, wall_ms: snap.wall_ms };
+  mqttPub('frame', snap);
+  mqttPub('ball', { ...head, ...snap.ball });
+  mqttPub('players', { ...head, players: snap.players });
+  for (const pl of snap.players) mqttPub(`player/${pl.id}`, { ...head, ...pl });
+  mqttPub('referees', { ...head, referees: snap.referees });
+  for (const c of snap.cameras) mqttPub(`camera/${c.id}`, { ...head, ...c });
+}
+function mqttTick() {
+  if (!MQ.client || !MQ.client.connected) return;
+  const tick = Math.floor(GM.simTime * MQ.rate);
+  if (tick === MQ.tick) return;
+  MQ.tick = tick;
+  mqttFrame(snapshot(tick, MQ.ann));
+}
+function mqttSetState(state, detail) {
+  MQ.state = state;
+  if (detail !== undefined) MQ.error = detail;
+  const pill = $('mq-pill');
+  pill.dataset.state = state;
+  pill.textContent = { off: 'Off', connecting: 'Connecting', on: 'Live', error: 'Error' }[state];
+  $('mq-btn').textContent = MQ.client ? 'Disconnect' : 'Connect';
+  ['mq-url', 'mq-prefix', 'mq-user', 'mq-pass', 'mq-rate', 'mq-ann'].forEach((id) => { $(id).disabled = !!MQ.client; });
+  updateMqReadout();
+}
+function updateMqReadout() {
+  const el = $('mq-readout');
+  if (MQ.state === 'on') el.textContent = `Publishing to ${MQ.prefix}/… at ${REC.active ? REC.fps + ' fps (recorder clock)' : MQ.rate + ' Hz'} · ${MQ.sent.toLocaleString()} messages sent`;
+  else if (MQ.state === 'connecting') el.textContent = MQ.error || 'Connecting…';
+  else if (MQ.state === 'error') el.textContent = MQ.error;
+  else el.textContent = 'Not connected';
+}
+function mqttConnect() {
+  if (!window.mqtt) return mqttSetState('error', 'The MQTT library did not load. This page needs to reach cdn.jsdelivr.net.');
+  saveSettings();
+  MQ.prefix = $('mq-prefix').value.trim().replace(/\/+$/, '') || 'volleyframe';
+  MQ.rate = +$('mq-rate').value;
+  MQ.ann = $('mq-ann').checked;
+  MQ.tick = -1;
+  let client;
+  try {
+    client = window.mqtt.connect($('mq-url').value.trim(), {
+      clientId: `volleyframe-${hex(4)}`, username: $('mq-user').value || undefined, password: $('mq-pass').value || undefined,
+      reconnectPeriod: 3000, connectTimeout: 8000, clean: true,
+      will: { topic: topic('status'), payload: JSON.stringify({ online: false, session: SESSION }), qos: 1, retain: true },
+    });
+  } catch (e) { return mqttSetState('error', `Could not connect: ${e.message}`); }
+  MQ.client = client;
+  mqttSetState('connecting', 'Connecting…');
+  client.on('connect', () => { mqttSetState('on', ''); client.publish(topic('status'), JSON.stringify(statusPayload(true)), { qos: 1, retain: true }); });
+  client.on('reconnect', () => { if (MQ.client === client) mqttSetState('connecting', 'Broker unreachable. Retrying every 3 s…'); });
+  client.on('error', (e) => { if (MQ.client === client) mqttSetState('error', `Broker error: ${e.message || e}. Retrying…`); });
+}
+function mqttDisconnect() {
+  const c = MQ.client;
+  MQ.client = null;
+  if (c) {
+    if (c.connected) c.publish(topic('status'), JSON.stringify(statusPayload(false)), { qos: 1, retain: true });
+    c.end(false);
+  }
+  mqttSetState('off', '');
+}
+
+/* =========================================================
+   Synchronized recorder: lockstep capture → WebCodecs → MP4, packed with ground truth in a ZIP
+   ========================================================= */
+// Shutter: each video frame is the average of K sub-frames (one per physics step) across the exposure.
+// Sub-frames are summed in linear light like a sensor, then encoded back to sRGB for the video.
+const QUAD_VS = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
+const accMat = new THREE.ShaderMaterial({
+  uniforms: { tMap: { value: null }, uWeight: { value: 1 } },
+  vertexShader: QUAD_VS,
+  fragmentShader: `uniform sampler2D tMap; uniform float uWeight; varying vec2 vUv;
+    vec3 toLinear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
+    void main(){ gl_FragColor = vec4(toLinear(texture2D(tMap, vUv).rgb) * uWeight, 1.0); }`,
+  blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendEquation: THREE.AddEquation,
+  depthTest: false, depthWrite: false,
+});
+const accScene = new THREE.Scene();
+accScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), accMat));
+const capMat = new THREE.ShaderMaterial({
+  uniforms: { tMap: { value: null } },
+  vertexShader: QUAD_VS,
+  fragmentShader: `uniform sampler2D tMap; varying vec2 vUv;
+    vec3 toSRGB(vec3 c) { c = clamp(c, 0.0, 1.0); return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
+    void main(){ gl_FragColor = vec4(toSRGB(texture2D(tMap, vec2(vUv.x, 1.0 - vUv.y)).rgb), 1.0); }`,   // flip rows for readPixels
+  depthTest: false, depthWrite: false,
+});
+const capScene = new THREE.Scene();
+capScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), capMat));
+const STEPS_PER_SEC = 240;                                         // physics rate (STEP = 1/240 s)
+function shutterPlan(fps, deg) {
+  const stepsPerFrame = STEPS_PER_SEC / fps;                       // 240 Hz physics: 8 steps per frame at 30 fps
+  const samples = Math.max(1, Math.round((stepsPerFrame * deg) / 360));
+  return { stepsPerFrame, samples, lead: Math.floor((samples - 1) / 2), exposure: deg > 0 ? deg / 360 / fps : 0 };
+}
+function updateShutterNote() {
+  const fps = +$('rec-fps').value, deg = +$('rec-shutter').value, plan = shutterPlan(fps, deg);
+  $('rec-shutter-note').textContent = deg === 0
+    ? 'Shutter off: every frame is a single instant (no motion blur).'
+    : `${deg}° at ${fps} fps = 1/${Math.round(1 / plan.exposure)} s exposure, ${plan.samples} sub-frames per frame (≈${plan.samples}× render time).`;
+}
+const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '_');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function chooseCodec(w, h, bitrate, fps) {
+  const options = [
+    { codec: 'avc1.640033', mux: 'avc', extra: { avc: { format: 'avc' } } },   // H.264 High 5.1
+    { codec: 'vp09.00.51.08', mux: 'vp9', extra: {} },
+    { codec: 'av01.0.12M.08', mux: 'av1', extra: {} },
+  ];
+  for (const o of options) {
+    const cfg = { codec: o.codec, width: w, height: h, bitrate, framerate: fps, ...o.extra };
+    try { if ((await VideoEncoder.isConfigSupported(cfg)).supported) return { cfg, mux: o.mux }; } catch { /* try the next codec */ }
+  }
+  return null;
+}
+function disposeTrack(t) {
+  try { t.pipe && t.pipe.dispose(); t.capRT && t.capRT.dispose(); t.accRT && t.accRT.dispose(); } catch { /* already gone */ }
+  try { if (t.enc && t.enc.state !== 'closed') t.enc.close(); } catch { /* already closed */ }
+}
+function recSetStatus(state, text) {
+  const pill = $('rec-pill');
+  pill.dataset.state = state;
+  pill.textContent = { idle: 'Idle', starting: 'Starting', rec: 'Recording', saving: 'Saving', saved: 'Saved', error: 'Error' }[state];
+  $('rec-btn').textContent = state === 'rec' ? 'Stop and save' : 'Start recording';
+  $('rec-btn').disabled = state === 'starting' || state === 'saving';
+  if (text !== undefined) $('rec-readout').textContent = text;
+  $('rec-dl').hidden = !REC.last || state === 'rec';
+  document.querySelectorAll('#rec-cams input, #rec-fps, #rec-bitrate, #rec-max, #rec-shutter').forEach((el) => { el.disabled = state === 'rec' || state === 'starting' || state === 'saving'; });
+}
+function setOutputLocked(lock) {
+  document.querySelectorAll('#aspect button, #res-preset, #res-w, #res-h').forEach((el) => { el.disabled = lock; });
+  $('out-lock').hidden = !lock;
+}
+async function recStart() {
+  if (REC.active || REC.stopping) return;
+  if (!('VideoEncoder' in window) || !('VideoFrame' in window)) return recSetStatus('error', 'This browser has no WebCodecs video encoder. Use a current Chrome or Edge.');
+  if (!window.Mp4Muxer) return recSetStatus('error', 'The MP4 muxer library did not load. This page needs to reach cdn.jsdelivr.net.');
+  const fps = +$('rec-fps').value, bitrate = +$('rec-bitrate').value * 1e6, maxSec = +$('rec-max').value, shutter = +$('rec-shutter').value;
+  const plan = shutterPlan(fps, shutter);
+  if (!Number.isInteger(plan.stepsPerFrame)) return recSetStatus('error', `Frame rate must divide ${STEPS_PER_SEC}.`);
+  const selected = [...document.querySelectorAll('#rec-cams input:checked')].map((i) => +i.value);
+  if (!selected.length) return recSetStatus('error', 'Pick at least one camera to record.');
+  recSetStatus('starting', 'Preparing encoders…');
+  const tracks = [];
+  try {
+    for (const i of selected) {
+      const c = cams[i];
+      c.res = [c.res[0] & ~1, c.res[1] & ~1];          // encoders need even dimensions
+      const [w, h] = c.res;
+      const choice = await chooseCodec(w, h, bitrate, fps);
+      if (!choice) throw new Error(`No supported video codec for ${w}×${h} on CAM ${i + 1}.`);
+      const target = new Mp4Muxer.ArrayBufferTarget();
+      const muxer = new Mp4Muxer.Muxer({ target, video: { codec: choice.mux, width: w, height: h, frameRate: fps }, fastStart: 'in-memory', firstTimestampBehavior: 'offset' });
+      const t = { cam: i, w, h, codec: choice.cfg.codec, muxer, target, pipe: makePipeline(w, h), capRT: new THREE.WebGLRenderTarget(w, h), accRT: new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, depthBuffer: false }), buf: new Uint8Array(w * h * 4), error: null };
+      t.enc = new VideoEncoder({ output: (chunk, meta) => muxer.addVideoChunk(chunk, meta), error: (e) => { t.error = e; } });
+      t.enc.configure({ ...choice.cfg, latencyMode: 'quality' });
+      tracks.push(t);
+    }
+  } catch (e) {
+    tracks.forEach(disposeTrack);
+    return recSetStatus('error', e.message);
+  }
+  Object.assign(REC, { active: true, fps, frame: 0, maxFrames: Math.round(maxSec * fps), steps: 0, shutter, ...plan, tracks, gt: [], events: [], startT: GM.simTime, startWall: new Date().toISOString(), quality });
+  REC.take++;
+  setOutputLocked(true);
+  syncOutput();
+  emit('recording_start', { take: REC.take, fps, shutter_deg: shutter, samples_per_frame: plan.samples, cameras: tracks.map((t) => t.cam + 1) });
+  mqttPub('recorder', { session: SESSION, take: REC.take, state: 'recording', frame: 0, t: r4(GM.simTime), fps, shutter_deg: shutter, cameras: tracks.map((t) => ({ id: t.cam + 1, width: t.w, height: t.h })) }, 1);
+  recSetStatus('rec', 'Recording…');
+}
+// one physics step with everything that moves on screen kept in step (animation, net, camera smoothing)
+function advanceStep() {
+  simStep(STEP);
+  REC.steps++;
+  for (const p of bodies) animate(p, STEP);
+  ballMesh.position.copy(BALL.pos);
+  updateCameras(STEP);
+}
+async function recTick() {
+  if (REC.busy || !REC.active) return;
+  REC.busy = true;
+  try {
+    // Frame k exposes steps [k*M, k*M + K - 1]; its labels describe the centre sample (index `lead`).
+    const K = REC.samples, first = REC.frame * REC.stepsPerFrame;
+    while (REC.steps < first) advanceStep();
+    if (REC.frame === 0) { for (const p of bodies) animate(p, STEP); ballMesh.position.copy(BALL.pos); updateCameras(STEP); }
+    const cine = REC.quality === 'cinematic', pt = [0, 0, 0];
+    const ballPath = [], ballPath2d = cams.map(() => []), times = [];
+    let snap = null;
+    for (let j = 0; j < K; j++) {
+      if (j > 0) advanceStep();
+      if (j === REC.lead) snap = snapshot(REC.frame, true);
+      times.push(GM.simTime);
+      ballPath.push(v3(BALL.pos));
+      cams.forEach((c, i) => { projectPt(c.cam, c.res[0], c.res[1], BALL.pos, pt); ballPath2d[i].push(pt[2] > c.cam.near ? [r1(pt[0]), r1(pt[1])] : null); });
+      renderer.shadowMap.needsUpdate = true;                       // shadows move with the bodies
+      for (const t of REC.tracks) {
+        if (t.error) throw t.error;
+        runPipeline(t.pipe, cams[t.cam].cam, cine);
+        accMat.uniforms.tMap.value = t.pipe.composer.readBuffer.texture;
+        accMat.uniforms.uWeight.value = 1 / K;
+        renderer.setRenderTarget(t.accRT);
+        if (j === 0) { renderer.setClearColor(0x000000, 0); renderer.clear(); }
+        renderer.autoClear = false;                                  // add this sub-frame on top of the earlier ones
+        renderer.render(accScene, blitCam);
+        renderer.autoClear = true;
+        renderer.setRenderTarget(null);
+      }
+    }
+    snap.exposure = {
+      shutter_deg: REC.shutter, duration_s: r6(REC.exposure), samples: K,
+      start_t: r4(times[0]), end_t: r4(times[K - 1]), mean_t: r4(times.reduce((a, b) => a + b, 0) / K),
+      ball_path: ballPath,
+    };
+    snap.cameras.forEach((c, i) => { if (c.annotations && c.annotations.ball) c.annotations.ball.path_2d = ballPath2d[i]; });
+    REC.gt.push(JSON.stringify(snap));
+    mqttFrame(snap);
+    for (const t of REC.tracks) {
+      capMat.uniforms.tMap.value = t.accRT.texture;
+      renderer.setRenderTarget(t.capRT);
+      renderer.render(capScene, blitCam);
+      renderer.readRenderTargetPixels(t.capRT, 0, 0, t.w, t.h, t.buf);
+      renderer.setRenderTarget(null);
+      const vf = new VideoFrame(t.buf, { format: 'RGBA', codedWidth: t.w, codedHeight: t.h, timestamp: Math.round((REC.frame * 1e6) / REC.fps), duration: Math.round(1e6 / REC.fps) });
+      t.enc.encode(vf, { keyFrame: REC.frame % (REC.fps * 2) === 0 });
+      vf.close();
+    }
+    REC.frame++;
+    while (REC.tracks.some((t) => t.enc.encodeQueueSize > 3)) await sleep(2);
+    if (REC.frame >= REC.maxFrames) await recStop(null, true);
+  } catch (e) {
+    await recStop(e, true);
+  } finally {
+    REC.busy = false;
+  }
+}
+function manifest(frames, videoNames) {
+  return {
+    format: 'volleyframe/1', sport: 'volleyball', session: SESSION, take: REC.take, seed: SEED, created: REC.startWall,
+    fps: REC.fps, frames, duration_s: frames / REC.fps, sim_time_start: r4(REC.startT), render_quality: REC.quality,
+    sync: 'Lockstep capture. Video frame k (pts = k / fps) of every camera file and line k of groundtruth.jsonl (field "frame") come from the same exposure. Labels describe the centre of that exposure; field "t" is that instant in simulation seconds.',
+    shutter: {
+      angle_deg: REC.shutter, exposure_s: r6(REC.exposure), samples_per_frame: REC.samples, sample_spacing_s: r6(STEP),
+      method: 'Each frame averages one rendered sub-frame per 240 Hz physics step across the exposure, in linear light. Camera motion is included. Per frame, groundtruth "exposure" gives the sample times and the 3D ball path, and each camera\'s ball annotation gives "path_2d".',
+    },
+    coordinate_system: {
+      units: 'metres', origin: 'centre of the court, under the net, at floor level',
+      x: `along the court; the net is the plane x = 0; ${TEAMS[0].short} plays the -x half and ${TEAMS[1].short} the +x half`, y: 'up',
+      z: 'right-handed: z = x × y; the scorer\'s table and the second referee are on the -z side, the first referee\'s stand on the +z side',
+      yaw: 'radians; facing direction = (sin yaw, 0, cos yaw)',
+    },
+    camera_model: 'Pinhole, no lens distortion. OpenCV convention: [u v 1]^T ~ K (R X + t), origin at the top-left pixel corner, +u right, +v down; R, t map world to camera; camera looks along +z.',
+    court: {
+      name: 'hall', length: 2 * HALF_L, width: 2 * HALF_W, line_width: LINE_W, attack_line_from_centre: ATTACK_LINE,
+      net: { height: NET_H, depth: NET.depth, length: NET.length, antenna_z: [-r4(HALF_W + NET.antennaR), r4(HALF_W + NET.antennaR)], antenna_top: r4(NET_H + NET.antennaAbove), post_z: [-NET.postZ, NET.postZ], post_height: NET.postH },
+      ball_radius: BALL_R, free_zone: { beyond_end_lines: HALL.end, beyond_sidelines: HALL.side }, hall_height: HALL.h,
+      first_referee_platform: { x: 0, y: STAND.y, z: STAND.z },
+    },
+    keypoints: KP_NAMES,
+    keypoint_visibility: { 0: 'behind the camera', 1: 'in front of the camera but outside the image', 2: 'inside the image (self-occlusion not tested)' },
+    occlusion: 'Fraction of head, pelvis and both knees hidden from the camera by other players\' and referees\' bodies. The net, posts, referee stand, furniture and spectators are not tested.',
+    referees: refs.map((r) => ({ id: r.id, track: r.idx, role: r.role, height_m: r4(1.98 * r.s) })),
+    teams: TEAMS.map((t, ti) => ({ name: t.name, short: t.short, court_side: SIDE[ti], players: teamOf(ti).map((p) => ({ id: p.id, track: p.idx, number: p.num, role: p.role, libero: p.libero, height_m: r4(1.98 * p.s) })) })),
+    cameras: REC.tracks.map((t, k) => ({ id: t.cam + 1, name: cams[t.cam].name, file: videoNames[k], width: t.w, height: t.h, codec: t.codec })),
+    files: { groundtruth: 'groundtruth.jsonl', events: 'events.jsonl' },
+  };
+}
+async function recStop(err, internal) {
+  if (!REC.active) return;
+  REC.active = false;
+  REC.stopping = true;
+  if (!internal) while (REC.busy) await sleep(5);
+  const frames = REC.frame;
+  emit('recording_stop', { take: REC.take, frame: Math.max(0, frames - 1), frames, reason: err ? 'error' : 'stopped' });
+  mqttPub('recorder', { session: SESSION, take: REC.take, state: 'stopped', frames, t: r4(GM.simTime) }, 1);
+  recSetStatus('saving', 'Finalising video files…');
+  try {
+    if (err) throw err;
+    if (!frames) throw new Error('No frames were captured.');
+    const files = [];
+    for (const t of REC.tracks) {
+      await t.enc.flush();
+      if (t.error) throw t.error;
+      t.muxer.finalize();
+      files.push({ name: `cam${t.cam + 1}_${slug(cams[t.cam].name)}.mp4`, data: new Uint8Array(t.target.buffer) });
+    }
+    const te = new TextEncoder();
+    const videoNames = files.map((f) => f.name);
+    files.push({ name: 'groundtruth.jsonl', data: te.encode(REC.gt.join('\n') + '\n') });
+    files.push({ name: 'events.jsonl', data: te.encode(REC.events.join('\n') + (REC.events.length ? '\n' : '')) });
+    files.push({ name: 'manifest.json', data: te.encode(JSON.stringify(manifest(frames, videoNames), null, 2)) });
+    const blob = makeZip(files);
+    const name = `volleyframe_${SESSION}_take${String(REC.take).padStart(2, '0')}.zip`;
+    REC.last = { blob, name };
+    downloadBlob(blob, name);
+    recSetStatus('saved', `Saved ${name} · ${frames} frames × ${REC.tracks.length} camera${REC.tracks.length > 1 ? 's' : ''} · ${(blob.size / 1e6).toFixed(1)} MB`);
+  } catch (e) {
+    recSetStatus('error', `Recording failed: ${e.message || e}`);
+  } finally {
+    REC.tracks.forEach(disposeTrack);
+    REC.tracks = []; REC.gt = []; REC.events = [];
+    REC.stopping = false;
+    setOutputLocked(false);
+  }
+}
+// minimal ZIP writer (stored, no compression: the videos are already compressed)
+const CRC_TABLE = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(u8) { let c = 0xFFFFFFFF; for (let i = 0; i < u8.length; i++) c = CRC_TABLE[(c ^ u8[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+function makeZip(files) {
+  const te = new TextEncoder(), parts = [], central = [];
+  const d = new Date();
+  const time = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1);
+  const date = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+  let offset = 0, cdSize = 0;
+  for (const f of files) {
+    const name = te.encode(f.name), crc = crc32(f.data), size = f.data.length;
+    const lh = new DataView(new ArrayBuffer(30));
+    lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(10, time, true); lh.setUint16(12, date, true);
+    lh.setUint32(14, crc, true); lh.setUint32(18, size, true); lh.setUint32(22, size, true); lh.setUint16(26, name.length, true);
+    parts.push(lh.buffer, name, f.data);
+    const ch = new DataView(new ArrayBuffer(46));
+    ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint16(12, time, true); ch.setUint16(14, date, true);
+    ch.setUint32(16, crc, true); ch.setUint32(20, size, true); ch.setUint32(24, size, true); ch.setUint16(28, name.length, true); ch.setUint32(42, offset, true);
+    central.push(ch.buffer, name);
+    offset += 30 + name.length + size;
+    cdSize += 46 + name.length;
+  }
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true);
+  end.setUint32(12, cdSize, true); end.setUint32(16, offset, true);
+  return new Blob([...parts, ...central, end.buffer], { type: 'application/zip' });
+}
+function downloadBlob(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+
+/* ---------- Data out tab ---------- */
+document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => {
+  document.querySelectorAll('.tabs button').forEach((x) => x.setAttribute('aria-selected', String(x === b)));
+  document.querySelectorAll('.tabpane').forEach((pane) => { pane.hidden = pane.id !== `tab-${b.dataset.tab}`; });
+}));
+const SETTINGS_KEY = 'volleyframe-dataout';
+function saveSettings() {
+  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify({ url: $('mq-url').value, prefix: $('mq-prefix').value, user: $('mq-user').value, rate: $('mq-rate').value, ann: $('mq-ann').checked })); } catch { /* storage unavailable */ }
+}
+try {
+  const st = JSON.parse(localStorage.getItem(SETTINGS_KEY) || 'null');
+  if (st) { $('mq-url').value = st.url; $('mq-prefix').value = st.prefix; $('mq-user').value = st.user || ''; $('mq-rate').value = st.rate; $('mq-ann').checked = st.ann; }
+} catch { /* storage unavailable */ }
+$('mq-btn').addEventListener('click', () => (MQ.client ? mqttDisconnect() : mqttConnect()));
+$('rec-btn').addEventListener('click', () => (REC.active ? recStop(null, false) : recStart()));
+$('rec-dl').addEventListener('click', () => { if (REC.last) downloadBlob(REC.last.blob, REC.last.name); });
+$('seed').value = SEED;
+$('seed-btn').addEventListener('click', () => {
+  const v = Math.max(0, Math.floor(+$('seed').value || 0)) >>> 0;
+  location.hash = [`seed-${v}`, ...location.hash.slice(1).split('&').filter((s) => s && !s.startsWith('seed-'))].join('&');
+  location.reload();
+});
+$('session-id').textContent = `Session ${SESSION} · seed ${SEED}`;
+$('host-note').hidden = window.self === window.top;
+mqttSetState('off', '');
+['rec-fps', 'rec-shutter'].forEach((id) => $(id).addEventListener('change', updateShutterNote));
+updateShutterNote();
+recSetStatus('idle', 'Records every ticked camera at its own output size, frame-locked to the ground truth.');
+
+/* =========================================================
+   Loop
+   ========================================================= */
+const STEP = 1 / 240;
+let acc = 0, last = performance.now();
+function frame(now) {
+  const rdt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  if (REC.active) {
+    // lockstep: the recorder advances the simulation exactly 1/fps per captured frame
+    if (!paused) recTick();
+  } else {
+    const sdt = paused ? 0 : rdt * speed;
+    if (!paused) {
+      acc += sdt;
+      let n = 0;
+      while (acc >= STEP && n++ < 60) { simStep(STEP); acc -= STEP; }
+    }
+    for (const p of bodies) animate(p, sdt);
+    ballMesh.position.copy(BALL.pos);
+    updateCameras(paused ? 1 : rdt);
+    mqttTick();
+  }
+  render();
+  updateOverlay(rdt);
+  requestAnimationFrame(frame);
+}
+syncPanel();
+renderStats();
+for (const p of bodies) animate(p, 1);
+// test hooks: fast-forward and inspect the game logic without rendering
+const testState = () => ({ t: r4(GM.simTime), phase: GM.phase, serving: TEAMS[GM.serving].short, set: GM.set, score: stats.pts.slice(), sets: stats.sets.slice(), events: eventSeq, ball: v3(BALL.pos) });
+window.volleyframe = {
+  advance(seconds) { for (let i = 0; i < seconds / STEP; i++) simStep(STEP); return testState(); },
+  advanceTo(t, withAnimation = false) {
+    while (GM.simTime < t - 1e-9) {
+      simStep(STEP);
+      if (withAnimation) { for (const p of bodies) animate(p, STEP); ballMesh.position.copy(BALL.pos); updateCameras(STEP); }
+    }
+    return testState();
+  },
+  pose() { return players.map(playerState); },
+  referees() { return refs.map(refState); },
+  snapshot(withAnnotations = true) { return snapshot(Math.floor(GM.simTime * MQ.rate), withAnnotations); },   // a groundtruth.jsonl line for now
+  events() { const out = eventLog || []; eventLog = []; return out; },   // events since the last call (first call starts logging)
+  profile() {
+    const time = (fn) => { const t0 = performance.now(); fn(); return +(performance.now() - t0).toFixed(1); };
+    return { snapshot_ms: time(() => snapshot(0, false)), snapshot_with_2d_ms: time(() => snapshot(0, true)), render_ms: time(render), json_kb: +(JSON.stringify(snapshot(0, true)).length / 1024).toFixed(1) };
+  },
+};
+requestAnimationFrame(frame);
+</script>
+<!--ARTIFACT-END-->
+</html>
