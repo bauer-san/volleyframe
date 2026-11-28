@@ -126,7 +126,7 @@ four hits) are shown as the arm raised.
   or the fault's name.
 
 **Faults.** Rare, as in real play; the rally ends at the whistle, and the ball flies on until it dies. The FIVB
-report gives only the total errors per set, so these chances are our estimates (together about 0.8 faults per team
+report gives only the total errors per set, so these chances are our estimates (together about 1.6 faults per team
 per set, out of about 6 errors):
 
 | Fault (`reason`) | Chance | Called by |
@@ -157,17 +157,34 @@ Faults are labels and calls: the players' bodies don't actually touch the net or
 - **Breaks:** at least 20 s between sets and 15 s after a match, which is shorter than real play.
 - **Continuous play:** a new match starts after each one, keeping the ends as they are.
 
-**Statistics** (8 seeds × 1 hour of game time, 1,554 rallies):
+**Statistics.** The game's rates are tuned so that long runs match the averages of the 16 teams in the FIVB's
+Volleyball Nations League 2024, women's and men's, from the per-team profiles in the
+[FIVB Technical and Data Report VNL 2024](https://www.fivb.com/wp-content/uploads/2025/04/FIVB-Technical-and-Data-Report-07.05.2025.pdf)
+(contacts per rally, rally duration and the share of rallies with more than one attack, or decided by the serve, are
+from its overview). Measured over 16 seeds × 1 hour of game time each:
 
-| Measure | Value |
-| --- | --- |
-| Pace | A rally every 18.5 s (serve to dead ball: median 5.7 s, 90th percentile 10.2 s) |
-| Attacks per rally | 1.22 |
-| How points end | Kill 60%, block 14%, service error 11%, attack error 11%, ace 4% |
-| Points won | HAR 49%, MSA 51% (no team bias beyond chance) |
+| Measure | Women | FIVB women | Men | FIVB men |
+| --- | --- | --- | --- | --- |
+| Aces, % of serves | 5.8 | 5.75 | 5.4 | 6.0 |
+| Service errors, % of serves | 10.7 | 10.5 | 17.2 | 18.8 |
+| Kill blocks per team per set | 2.38 | 2.27 | 2.19 | 2.06 |
+| Block touches per team per set | 4.07 | 3.62 | 2.68 | 2.61 |
+| Errors per team per set | 6.40 | 6.00 | 7.16 | 7.44 |
+| Positive reception, % | 49.1 | 48.1 | 44.0 | 45.5 |
+| Attack efficiency, % (kills − errors − blocked) / attempts | 24.0 | 26.4 | 33.5 | 34.3 |
+| Contacts per rally | 5.84 | 6.4 | 4.65 | 5.2 |
+| Rally duration, s (serve to the end) | 6.33 | 6.50 | 4.96 | 5.46 |
+| Rallies with more than one attack, % | 36.0 | 35 | 23.2 | 25 |
+| Rallies decided by the serve (ace or service error), % | 16.5 | 17 | 22.6 | 25 |
 
-Against top-level men's volleyball (kills nearer 50%, blocks nearer 10%, aces 5–6%), kills and blocks are high and
-aces low. These are not tuned yet.
+Every measure is within 15% of the report's. Rallies are a little short of real contacts (5.8 against 6.4 for
+women). Points split evenly between the teams (50.3% / 49.7% for women, 49.5% / 50.5% for men, over 3,028 and 3,196
+rallies), and a rally comes every 19 s (women) or 18 s (men), between-rally time included. The faults come to about
+1.6 per team per set (0.9 of them blockers' net touches); the report doesn't break errors down, so that split is
+unverified.
+
+How they are counted: over completed sets only; serve receptions are the first `receive` after a `serve`; a
+kill, error or block is the rally's `reason` after an attack.
 
 ## Contacts
 
