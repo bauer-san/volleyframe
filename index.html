@@ -352,11 +352,11 @@ button:disabled { opacity: .5; cursor: not-allowed; }
             <dl>
               <dt>&lt;prefix&gt;/frame</dt><dd>Everything for one tick: ball, players, referees, cameras</dd>
               <dt>&lt;prefix&gt;/ball</dt><dd>Position, velocity, state, holder</dd>
-              <dt>&lt;prefix&gt;/players</dt><dd>All twelve players with 3D keypoints</dd>
+              <dt>&lt;prefix&gt;/players</dt><dd>All fourteen players (twelve on court) with 3D keypoints</dd>
               <dt>&lt;prefix&gt;/referees</dt><dd>Both referees with 3D keypoints</dd>
               <dt>&lt;prefix&gt;/player/&lt;id&gt;</dt><dd>One player, e.g. player/HAR-23</dd>
               <dt>&lt;prefix&gt;/camera/&lt;1–4&gt;</dt><dd>K, R, t calibration plus 2D boxes</dd>
-              <dt>&lt;prefix&gt;/events</dt><dd>serve_ready for now; rally events come with the rally (QoS 1)</dd>
+              <dt>&lt;prefix&gt;/events</dt><dd>serve, receive, set, attack, block, dig, rally_end, rotation, set_end … (QoS 1)</dd>
               <dt>&lt;prefix&gt;/recorder</dt><dd>Recording start and stop markers (QoS 1)</dd>
               <dt>&lt;prefix&gt;/status</dt><dd>Retained online flag and roster</dd>
             </dl>
@@ -804,11 +804,11 @@ const TEAMS = [
   { name: 'MESA', short: 'MSA', jersey: '#f2f1ec', trim: '#1b2f6b', num: '#1b2f6b', outline: '#c9a227', shoe: 0x1b2f6b, sole: 0xf2f2f2,
     libero: { jersey: '#1b2f6b', trim: '#c9a227', num: '#ffffff', outline: '#c9a227' } },
 ];
-// The six on court, by rotation position 1-6 at the start of the set (a 5-1 system with the setter in position 1).
-// The libero has taken the back-row middle blocker's place.
+// Each team's rotation order, by starting position 1-6 (a 5-1 system with the setter in position 1), then the
+// libero, who replaces whichever middle blocker is in the back row.
 const LINEUP = [
-  [{ num: 3, role: 'setter' }, { num: 9, role: 'outside' }, { num: 11, role: 'middle' }, { num: 14, role: 'opposite' }, { num: 5, role: 'outside' }, { num: 1, role: 'libero' }],
-  [{ num: 7, role: 'setter' }, { num: 12, role: 'outside' }, { num: 18, role: 'middle' }, { num: 4, role: 'opposite' }, { num: 10, role: 'outside' }, { num: 2, role: 'libero' }],
+  [{ num: 3, role: 'setter' }, { num: 9, role: 'outside' }, { num: 11, role: 'middle' }, { num: 14, role: 'opposite' }, { num: 5, role: 'outside' }, { num: 17, role: 'middle' }, { num: 1, role: 'libero' }],
+  [{ num: 7, role: 'setter' }, { num: 12, role: 'outside' }, { num: 18, role: 'middle' }, { num: 4, role: 'opposite' }, { num: 10, role: 'outside' }, { num: 15, role: 'middle' }, { num: 2, role: 'libero' }],
 ];
 const SKIN = [0x4a2c1d, 0x6b4128, 0x8d5a3b, 0xa8754f, 0xc89a72, 0xe2b896, 0x5d3a26];
 const HAIR = [0x0f0b09, 0x1a120d, 0x2a1d14, 0x3b2a1b, 0x0f0b09];
@@ -942,15 +942,19 @@ const contactMat = (() => {
 /* =========================================================
    Game state
    ========================================================= */
+// Bodies: each team's seven (the six of the rotation order, then the libero), then the two referees.
+const SERVE_STYLES = { setter: [['jump_float', 0.5], ['float', 0.5]], outside: [['jump', 0.45], ['jump_float', 0.35], ['float', 0.2]],
+  opposite: [['jump', 0.55], ['jump_float', 0.3], ['float', 0.15]], middle: [['jump_float', 0.6], ['float', 0.4]], libero: [['float', 1]] };
+const pickW = (opts) => { let u = rng() * opts.reduce((a, o) => a + o[1], 0); for (const o of opts) { if ((u -= o[1]) <= 0) return o[0]; } return opts[opts.length - 1][0]; };
 const players = [];
 for (let team = 0; team < 2; team++) LINEUP[team].forEach((m, k) => {
   const libero = m.role === 'libero';
   const p = {
-    team, i: k, num: m.num, role: m.role, libero, rot: k + 1, label: `${TEAMS[team].short} #${m.num}`,
+    team, i: k, num: m.num, role: m.role, libero, rot: null, onCourt: false, label: `${TEAMS[team].short} #${m.num}`,
     s: libero ? rand(0.9, 0.95) : rand(0.97, 1.05),
-    pos: new THREE.Vector3(), yaw: 0, speed: 0, move: new THREE.Vector2(0, 1), target: new THREE.Vector3(),
+    pos: new THREE.Vector3(), yaw: 0, speed: 0, move: new THREE.Vector2(0, 1), target: new THREE.Vector3(), home: new THREE.Vector3(),
     stride: rng() * 6, baseY: 0, jumpY: 0, jumpV: 0, onGround: true,
-    action: 'none', actT: 0, raise: 0, crouch: 0,
+    action: 'none', actT: 0, contactT: -1e9, task: null, serveStyle: pickW(SERVE_STYLES[m.role]),
     rig: makeAthlete(team, m.num, libero),
   };
   p.idx = players.length;
@@ -959,7 +963,7 @@ for (let team = 0; team < 2; team++) LINEUP[team].forEach((m, k) => {
   players.push(p);
 });
 // Two referees: the first on the stand at the +z post, eyes about 50 cm above the top of the net; the second on the
-// floor at the -z post, in front of the scorer's table. Line judges come later.
+// floor at the -z post, in front of the scorer's table. Both turn to follow the ball. Line judges come later.
 const refs = [];
 for (const [k, spec] of [
   { role: 'first_referee', s: 0.93, baseY: STAND.y, pos: [0, STAND.z], yaw: Math.PI },
@@ -967,8 +971,9 @@ for (const [k, spec] of [
 ].entries()) {
   const r = {
     ref: true, team: -1, i: -1, num: 0, label: `Referee ${k + 1}`, s: spec.s, role: spec.role,
-    pos: new THREE.Vector3(spec.pos[0], 0, spec.pos[1]), yaw: spec.yaw, speed: 0, move: new THREE.Vector2(0, 1), target: new THREE.Vector3(),
-    stride: 1.3 + 2.1 * k, baseY: spec.baseY, jumpY: 0, jumpV: 0, onGround: true, action: 'none', actT: 0, raise: 0, crouch: 0,
+    pos: new THREE.Vector3(spec.pos[0], 0, spec.pos[1]), home: new THREE.Vector3(spec.pos[0], 0, spec.pos[1]), yaw: spec.yaw, homeYaw: spec.yaw,
+    speed: 0, move: new THREE.Vector2(0, 1), target: new THREE.Vector3(),
+    stride: 1.3 + 2.1 * k, baseY: spec.baseY, jumpY: 0, jumpV: 0, onGround: true, action: 'none', actT: 0, contactT: -1e9, raise: 0, crouch: 0,
     rig: makeAthlete(-1, 0),
   };
   r.idx = players.length + k;
@@ -979,12 +984,17 @@ for (const [k, spec] of [
 const bodies = [...players, ...refs];
 const UP = new THREE.Vector3(0, 1, 0);
 const tA = new THREE.Vector3(), tB = new THREE.Vector3(), tC = new THREE.Vector3(), tD = new THREE.Vector3();
-// phase: 'serve_ready' (the server holds the ball behind the end line; no rally yet)
-const GM = { serving: 0, phase: 'serve_ready', set: 1, rotation: [1, 1], simTime: 0 };
+// phase: serve_ready (whistle, the server about to toss), rally (from the toss until the ball is dead), dead (between
+// rallies), set_break, match_end
+const GM = { serving: 0, phase: 'dead', set: 1, match: 1, simTime: 0, endT: 0, minWait: 0, prepared: false, tossAt: 0, throwAt: 0,
+             fetcher: null, firstServe: 0, switched5: false };
 const BALL = { mode: 'held', holder: null, pos: new THREE.Vector3(), vel: new THREE.Vector3(), omega: new THREE.Vector3(), pass: null };
 const stats = { pts: [0, 0], sets: [0, 0] };
+// the rally: touches, the last player and contact, the next planned contact, the team expected to play the ball
+const R = { id: 0, touchTeam: -1, touches: 0, last: null, lastKind: '', plan: null, offense: null, poss: -1, lastAttack: null, ended: true };
 
 const teamOf = (t) => players.filter((p) => p.team === t);
+const onCourt = (t) => players.filter((p) => p.team === t && p.onCourt);
 const distXZ = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 function local(p, lx, ly, lz, out) {
   const c = Math.cos(p.yaw), s = Math.sin(p.yaw);
@@ -997,65 +1007,737 @@ function turnTo(p, dx, dz, dt, rate = 9) {
   p.yaw += clamp(wrapAngle(target - p.yaw), -rate * dt, rate * dt);
   return Math.abs(wrapAngle(target - p.yaw));
 }
+function turnToYaw(p, yaw, dt, rate = 9) { p.yaw += clamp(wrapAngle(yaw - p.yaw), -rate * dt, rate * dt); }
+const byTeam = (a) => ({ [TEAMS[0].short]: a[0], [TEAMS[1].short]: a[1] });
+
+/* ---------- team frames ----------
+   A team's own frame: d = metres from the net on its side, l = metres to the right when facing the net. */
+const W = (t, d, l, out = new THREE.Vector3()) => out.set(SIDE[t] * d, 0, -SIDE[t] * l);
+const dOf = (t, v) => SIDE[t] * v.x;
+const netYaw = (t) => Math.atan2(-SIDE[t], 0);          // facing the net
+const leftYaw = (t) => Math.atan2(0, SIDE[t]);           // facing the team's left sideline (where the setter faces)
+const FRONT = (pos) => pos >= 2 && pos <= 4;
+
+/* ---------- rotation and libero ----------
+   TEAM[t].order is the rotation order (the starting positions 1-6); after r rotations order[k] is at position
+   ((k - r) mod 6) + 1. The libero replaces whichever middle blocker is in the back row, except while that middle
+   is serving; the replaced middle waits in the libero replacement zone. Exchanges happen between rallies. */
+const TEAM = [0, 1].map((t) => { const ps = teamOf(t); return { order: ps.slice(0, 6), libero: ps[6], r: 0 }; });
+const memberAt = (t, pos) => TEAM[t].order[(pos - 1 + TEAM[t].r) % 6];
+const rotationNo = (t) => (TEAM[t].r % 6) + 1;
+function refreshOccupants(t, serving) {
+  const L = TEAM[t].libero, team = teamOf(t), was = new Map(team.map((p) => [p, p.onCourt])), ex = [];
+  for (const p of team) { p.rot = null; p.onCourt = false; }
+  for (let pos = 1; pos <= 6; pos++) {
+    const m = memberAt(t, pos);
+    const occ = m.role === 'middle' && !FRONT(pos) && !(pos === 1 && serving) ? L : m;
+    occ.rot = pos; occ.onCourt = true;
+  }
+  for (const p of team) if (p.onCourt && !was.get(p)) { const out = team.find((q) => !q.onCourt && was.get(q)); if (out) ex.push({ in: p, out }); }
+  return ex;
+}
+// libero replacement zone: in the free zone on the bench side (-z), between the attack line and the end line
+const benchSpot = (t, out = new THREE.Vector3()) => out.set(SIDE[t] * (6.2 + 0.0), 0, -(HALF_W + 1.3));
 
 /* ---------- formations ----------
    Spots by rotation position, as [metres from the net, metres to the player's right when facing the net]. Both obey
    the overlap rule at the serve: each front-row player is nearer the net than the back-row player behind them, and
    left, middle and right keep their order in each row.
    - Serve receive (the receiving team): five-player reception, the front-row middle close to the net.
-   - Serving team: the server behind the end line on the right, the front row at the net, the back row in defence. */
+   - Serving team: the server behind the end line, the front row at the net, the back row in defence. */
 const RECEIVE = { 1: [7.0, 2.8], 2: [3.0, 3.2], 3: [2.0, 0.5], 4: [4.5, -3.0], 5: [7.0, -2.8], 6: [7.5, 0] };
-const SERVING = { 1: [HALF_L + 1.2, 2.5], 2: [0.9, 3.0], 3: [0.9, 0], 4: [0.9, -3.0], 5: [6.0, -2.8], 6: [6.5, 0] };
-const spotOf = (team, [d, l], out) => out.set(SIDE[team] * d, 0, -SIDE[team] * l);   // facing the net, right is -SIDE * z
-const server = () => players.find((p) => p.team === GM.serving && p.rot === 1);
+const SERVING = { 2: [0.9, 3.0], 3: [0.9, 0], 4: [0.9, -3.0], 5: [6.0, -2.8], 6: [6.5, 0] };
+const SERVE_BACK = { float: 1.6, jump_float: 2.8, jump: 4.0 };   // server's distance behind the end line
+const server = () => onCourt(GM.serving).find((p) => p.rot === 1);
+// After the serve, players switch to specialised spots: [d, l] by row and role.
+const role3 = (p) => (p.role === 'outside' ? 0 : p.role === 'middle' || p.libero ? 1 : 2);   // left, middle, right
+const DEF_FRONT = [[0.6, -3.2], [0.6, 0], [0.6, 3.2]], DEF_BACK = [[6.6, -3.0], [7.8, 0], [6.6, 3.0]];
+const OFF_FRONT = [[3.8, -4.2], [2.6, -0.3], [3.8, 4.2]], OFF_BACK = [[6.4, -2.0], [6.8, 0.6], [6.2, 3.0]];
+const SETTER_SPOT = [0.9, 0.7];
 
-(function setup() {
-  GM.serving = rng() < 0.5 ? 0 : 1;                  // the toss
-  for (const p of players) {
-    const serving = p.team === GM.serving;
-    spotOf(p.team, (serving ? SERVING : RECEIVE)[p.rot], p.target);
-    p.pos.copy(p.target);
-    p.yaw = -SIDE[p.team] * Math.PI / 2;               // facing the net
-    p.action = !serving ? 'ready' : p.rot === 1 ? 'serve_ready' : p.rot <= 4 ? 'block_ready' : 'ready';
+/* ---------- ball flight ----------
+   A ball in the air follows an exact parabola from its last contact: p(τ) = p0 + v0 τ - ½ g τ² ŷ. Topspin serves and
+   spikes use a larger g (the downward Magnus force); floats and sets plain gravity. No air drag. */
+const FL = { p0: new THREE.Vector3(), v0: new THREE.Vector3(), t0: 0, g: G };
+const flightAt = (tau, out) => out.set(FL.p0.x + FL.v0.x * tau, FL.p0.y + FL.v0.y * tau - 0.5 * FL.g * tau * tau, FL.p0.z + FL.v0.z * tau);
+function launch(p0, v0, g = G, spin = 0) {
+  FL.p0.copy(p0); FL.v0.copy(v0); FL.t0 = GM.simTime; FL.g = g;
+  BALL.mode = 'flight'; BALL.holder = null; BALL.pos.copy(p0); BALL.vel.copy(v0);
+  const h = tB.set(v0.x, 0, v0.z); const hl = h.length();
+  if (hl > 1e-6) BALL.omega.crossVectors(UP, h.multiplyScalar(1 / hl)).multiplyScalar(spin); else BALL.omega.set(0, 0, 0);
+}
+const aimV = (p0, T, tf, g, out = new THREE.Vector3()) => out.set((T.x - p0.x) / tf, (T.y - p0.y) / tf + 0.5 * g * tf, (T.z - p0.z) / tf);
+// height at the net plane of the parabola p0 → T in tf (null if it doesn't cross)
+function yAtNet(p0, v, g) {
+  if (Math.abs(v.x) < 1e-6) return null;
+  const tau = -p0.x / v.x; if (tau <= 0) return null;
+  return p0.y + v.y * tau - 0.5 * g * tau * tau;
+}
+// a flight from p0 to T that clears the net by `clear` (lengthening the flight time as needed)
+function overNet(p0, T, tf, g, clear = 0.12) {
+  const v = new THREE.Vector3();
+  for (let k = 0; k < 80; k++, tf += 0.03) {
+    aimV(p0, T, tf, g, v);
+    const y = yAtNet(p0, v, g);
+    if (y === null || y - BALL_R >= NET_H + clear) break;
+  }
+  return { v, tf };
+}
+// time after the flight's start at which it comes down through height h
+function timeDown(h) {
+  const a = 0.5 * FL.g, b = -FL.v0.y, c = h - FL.p0.y, disc = b * b - 4 * a * c;
+  return disc < 0 ? null : (-b + Math.sqrt(disc)) / (2 * a);
+}
+const rise = (h) => Math.sqrt((2 * h) / G);
+const ATT_JUMP = 0.8, BLOCK_JUMP = 0.6;
+
+/* ---------- contact geometry ----------
+   Where the ball is met relative to the body, in the player's frame (lx to their left, lz forward, metres before
+   scaling), and at what height. Calibrated against the rig's wrists (see README, "Contacts"). */
+const REACH = (p) => 2.2 * p.s;                          // standing reach, hand overhead
+const CONTACT = {
+  receive: { lx: 0, lz: 0.3, h: () => 0.85 }, dig: { lx: 0, lz: 0.25, h: () => 0.7 },
+  set: { lx: 0, lz: -0.02, h: (p) => 2.0 * p.s }, free: { lx: 0, lz: -0.02, h: (p) => 2.0 * p.s },
+  attack: { lx: -0.35, lz: 0.08, h: (p) => REACH(p) + ATT_JUMP - 0.05 }, block: { lx: 0, lz: 0.18, h: (p) => REACH(p) + BLOCK_JUMP - 0.1 },
+  serve: { lx: -0.34, lz: 0.1, h: (p) => REACH(p) }, catch: { lx: 0, lz: 0.4, h: (p) => 1.2 * p.s },
+};
+// where the body stands so that the contact point is pt when facing yaw
+function standFor(p, kind, pt, yaw, out = new THREE.Vector3()) {
+  const c = CONTACT[kind], s = Math.sin(yaw), co = Math.cos(yaw);
+  return out.set(pt.x - (c.lx * co + c.lz * s) * p.s, 0, pt.z - (-c.lx * s + c.lz * co) * p.s);
+}
+function setPlan(player, kind, t, pt, yaw, extra = {}) {
+  const plan = { player, kind, t, pt: pt.clone(), yaw, stand: standFor(player, kind, pt, yaw), ...extra };
+  R.plan = plan;
+  player.task = { kind: 'contact', plan };
+  player.contactT = t; player.action = kind === 'receive' ? 'pass' : kind;
+  return plan;
+}
+
+/* ---------- planning the next contact ---------- */
+const QUALITY = {
+  jump: [0.22, 0.37, 0.33, 0.08], jump_float: [0.32, 0.38, 0.25, 0.05], float: [0.40, 0.38, 0.19, 0.03],
+  free: [0.6, 0.3, 0.1, 0], dig: [0.15, 0.35, 0.4, 0.10], touch: [0.4, 0.4, 0.2, 0], cover: [0.1, 0.3, 0.5, 0.1],
+};
+const QNAMES = ['perfect', 'good', 'poor', 'error'];
+// The team's player who can get to the descending ball at contact height, nearest first. Returns the plan, a
+// { miss } when someone gets there but fails (dig success < 1), or null when nobody can.
+function planPlay(t, kind, opts = {}) {
+  const c = CONTACT[kind], tau = timeDown(c.h()), now = GM.simTime;
+  if (tau === null) return null;
+  const pt = flightAt(tau, new THREE.Vector3());
+  if (dOf(t, pt) < 0.15) return null;                     // still on the other side
+  if (Math.abs(pt.x) > HALL_X - 0.4 || Math.abs(pt.z) > HALL_Z - 0.4) return null;
+  const vx = FL.v0.x, vz = FL.v0.z, yaw = Math.atan2(-vx, -vz);   // facing the incoming ball
+  const react = opts.react ?? 0.35, speed = 5.5, lunge = opts.lunge ?? 0.5;
+  let best = null, bd = Infinity;
+  for (const p of onCourt(t)) {
+    if (opts.exclude && opts.exclude.includes(p)) continue;
+    if (!p.onGround || (p.task && p.task.kind !== 'contact' && p.task.kind !== 'dig_miss')) continue;
+    const stand = standFor(p, kind, pt, yaw, new THREE.Vector3());
+    const d = distXZ(p.pos, stand);
+    if (d <= speed * Math.max(0, FL.t0 + tau - now - react) + lunge && d < bd) { bd = d; best = p; }
+  }
+  if (!best) return null;
+  if (opts.success !== undefined && rng() >= opts.success) {
+    const stand = standFor(best, kind, pt, yaw);
+    best.task = { kind: 'dig_miss', stand, until: FL.t0 + tau + 0.5 }; best.action = 'dig'; best.contactT = FL.t0 + tau;
+    return { miss: best };
+  }
+  return setPlan(best, kind, FL.t0 + tau, pt, yaw, { q: opts.q || QUALITY.free });
+}
+// the landing point of the current flight
+function landing(out = new THREE.Vector3()) { const tau = timeDown(BALL_R); return flightAt(tau ?? 0, out); }
+const inCourt = (v) => Math.abs(v.x) <= HALF_L && Math.abs(v.z) <= HALF_W;
+
+// After a first touch of quality q: the pass to the setter, the setter, and the setter's choice of attacker.
+function planOffense(t, passer, q) {
+  const now = GM.simTime, err = { perfect: 0.3, good: 1.0, poor: 2.4 }[q];
+  const T = W(t, clamp(SETTER_SPOT[0] + Math.abs(gauss()) * err * (q === 'poor' ? 1.4 : 0.6), 0.5, 7), clamp(SETTER_SPOT[1] + gauss() * err, -4, 4));
+  let setter = onCourt(t).find((p) => p.role === 'setter' && p !== passer);
+  const reachable = (p, tArr, kind, pt, yaw) => p && p.onGround && distXZ(p.pos, standFor(p, kind, pt, yaw, tD)) <= 5.5 * Math.max(0, tArr - now - 0.2) + 0.3;
+  const tf = q === 'poor' ? rand(1.2, 1.8) : rand(1.35, 1.7);
+  if (!reachable(setter, now + tf, 'set', T.setY(CONTACT.set.h(setter || players[0])), leftYaw(t))) {
+    const alts = onCourt(t).filter((p) => p !== passer && p !== setter).sort((a, b) => distXZ(a.pos, T) - distXZ(b.pos, T));
+    setter = alts.find((p) => reachable(p, now + tf, 'set', T.setY(CONTACT.set.h(p)), leftYaw(t))) || null;
+  }
+  if (!setter) {                                         // nobody to play it: the pass falls
+    launch(BALL.pos, aimV(BALL.pos, T.setY(BALL_R), tf, G)); return;
+  }
+  T.setY(CONTACT.set.h(setter));
+  launch(BALL.pos, aimV(BALL.pos, T, tf, G));
+  R.poss = t;
+  const tSet = now + tf;
+  // attacker: front-row hitters, a middle quick off a good pass, a back-row attack
+  const front = onCourt(t).filter((p) => FRONT(p.rot) && p !== setter && !p.libero);
+  const back = onCourt(t).filter((p) => !FRONT(p.rot) && p !== setter && !p.libero && p.role !== 'middle');
+  const opts = [];
+  const add = (p, type, w) => { if (p && w > 0) opts.push([{ p, type }, w]); };
+  const good = q !== 'poor';
+  for (const p of front) {
+    if (p.role === 'outside') add(p, 'high', good ? 0.4 : 0.65);
+    else if (p.role === 'middle') add(p, 'quick', q === 'perfect' ? 0.3 : q === 'good' ? 0.15 : 0);
+    else add(p, 'right', good ? 0.28 : 0.35);
+  }
+  for (const p of back) {
+    if (p.role === 'outside') add(p, 'pipe', good ? 0.1 : 0);
+    else add(p, 'back_right', good ? 0.12 : 0.15);
+  }
+  R.offense = { setter, attacker: null, type: 'free', q };
+  while (opts.length) {
+    const { p, type } = pickW(opts.map((o) => [o[0], o[1]]).map(([v, w]) => [v, w]));
+    opts.splice(opts.findIndex((o) => o[0].p === p && o[0].type === type), 1);
+    if (p === passer && type !== 'high' && type !== 'right') continue;
+    const [d, l, tfs] = { high: [0.55, -3.7, rand(1.45, 1.75)], right: [0.55, 3.8, rand(1.15, 1.4)], quick: [0.5, SETTER_SPOT[1] - 1.0, 0.45],
+      pipe: [3.4, -0.3, rand(0.95, 1.15)], back_right: [3.4, 3.2, rand(1.0, 1.2)] }[type];
+    const CA = W(t, d, l); CA.y = CONTACT.attack.h(p);
+    const tContact = tSet + tfs, tJump = tContact - rise(ATT_JUMP);
+    const TP = standFor(p, 'attack', CA, netYaw(t));
+    if (distXZ(p.pos, TP) > 5.5 * (tJump - now - 0.15)) continue;
+    R.offense = { setter, attacker: p, type, q, CA, tfs };
+    const AS = W(t, dOf(t, TP) + (type === 'quick' ? 1.6 : 2.8), -SIDE[t] * TP.z * 1.0);   // approach start, straight back from the takeoff
+    p.task = { kind: 'attack', t: tContact, tJump, TP, AS, tApproach: tJump - (type === 'quick' ? 0.55 : 0.9) };
+    p.contactT = tContact;
+    break;
+  }
+  setPlan(setter, R.offense.attacker ? 'set' : 'free', tSet, T, leftYaw(t));
+}
+
+// The defending team reads the set: blockers to the net in front of the attacker, everyone else to defence.
+function planBlock(dTeam, CA, tContact) {
+  const now = GM.simTime, tJump = tContact - rise(BLOCK_JUMP) + 0.02;
+  const front = onCourt(dTeam).filter((p) => FRONT(p.rot) && p.onGround && !p.libero);
+  const lane = (p) => Math.abs(p.pos.z - CA.z);
+  front.sort((a, b) => lane(a) - lane(b));
+  const want = rng() < 0.25 ? 3 : 2;
+  const blockers = [];
+  for (const p of front) {
+    if (blockers.length >= want) break;
+    const k = blockers.length, off = [0, 1, -1][k] * 0.6 * (CA.z > 0 ? -1 : 1);
+    const spot = new THREE.Vector3(SIDE[dTeam] * 0.4, 0, clamp(CA.z + off, -HALF_W + 0.3, HALF_W - 0.3));
+    if (distXZ(p.pos, spot) > 4.2 * (tJump - now) + 0.2) continue;
+    p.task = { kind: 'block', spot, tJump, t: tContact }; p.contactT = tContact; p.action = 'block_ready';
+    blockers.push(p);
+  }
+  return blockers;
+}
+
+/* ---------- contacts ---------- */
+function touch(p, kind) {
+  if (kind === 'block') { R.touchTeam = p.team; R.touches = 0; }
+  else if (p.team !== R.touchTeam) { R.touchTeam = p.team; R.touches = 1; }
+  else R.touches++;
+  R.last = p; R.lastKind = kind;
+}
+const contactEvent = (type, p, extra = {}) => emit(type, { rally: R.id, player: p.id, team: TEAMS[p.team].short, touch: R.touches, pos: v3(BALL.pos), ...extra });
+function doContact(pl) {
+  const p = pl.player, now = GM.simTime;
+  BALL.pos.copy(pl.pt);
+  if (p.task && p.task.plan === pl) p.task.done = true;
+  if (pl.kind === 'catch') { BALL.mode = 'held'; BALL.holder = p; p.task = null; p.action = p === server() ? 'serve_ready' : 'carry'; return; }
+  touch(p, pl.kind);
+  const t = p.team, o = 1 - t;
+  if (pl.kind === 'serve') {
+    R.lastAttack = { kind: 'serve', team: t, player: p };
+    const style = p.serveStyle, u = rng();
+    const [speed, g, spin] = { jump: [rand(19, 23), 16, 30], jump_float: [rand(14.5, 16.5), G, 0], float: [rand(12.5, 14.5), G, 0] }[style];
+    let outcome = u < 0.06 ? 'net' : u < 0.13 ? 'out' : 'in';
+    const Tl = new THREE.Vector3();
+    if (outcome === 'in') W(o, rand(2.5, 8.3), rand(-3.9, 3.9), Tl);
+    else if (outcome === 'out') rng() < 0.6 ? W(o, rand(9.3, 10.6), rand(-3.5, 3.5), Tl) : W(o, rand(2, 8), (rng() < 0.5 ? -1 : 1) * rand(4.7, 5.6), Tl);
+    Tl.y = BALL_R;
+    if (outcome === 'net') {
+      const N = new THREE.Vector3(0, NET_H - rand(0.1, 0.55), clamp(BALL.pos.z + rand(-2, 2), -4, 4));
+      launch(BALL.pos, aimV(BALL.pos, N, distXZ(BALL.pos, N) / speed, g), g, spin);
+    } else {
+      const { v } = overNet(BALL.pos, Tl, distXZ(BALL.pos, Tl) / speed, g, 0.1);
+      launch(BALL.pos, v, g, spin);
+    }
+    contactEvent('serve', p, { style, speed: r4(BALL.vel.length()), intended: outcome });
+    R.poss = o;
+    p.action = 'serve';
+    // receivers: not the setter or the front-row middle; they leave a ball that is going out (and misjudge one in ten)
+    if (outcome !== 'net') {
+      const L = landing(tC);
+      if (inCourt(L) || rng() < 0.1) planPlay(o, 'receive', { exclude: onCourt(o).filter((q) => q.role === 'setter' || (q.role === 'middle' && FRONT(q.rot))), q: QUALITY[style], react: 0.3, lunge: 0.6 });
+    }
+    return;
+  }
+  if (pl.kind === 'receive' || pl.kind === 'dig') {
+    const q = QNAMES[QNAMES.indexOf(pickW(QNAMES.map((n, i) => [n, pl.q[i]])))];
+    contactEvent(pl.kind, p, { quality: q, ...(pl.cover ? { cover: true } : {}) });
+    if (q === 'error') {                                  // shanked: away from the net, out of reach
+      const away = netYaw(t) + Math.PI + rand(-1.1, 1.1), sp = rand(4, 8);
+      launch(BALL.pos, new THREE.Vector3(Math.sin(away) * sp, rand(2, 5), Math.cos(away) * sp), G, 5);
+      R.poss = -1;
+      return;
+    }
+    planOffense(t, p, q);
+    return;
+  }
+  if (pl.kind === 'set') {
+    const off = R.offense, a = off.attacker;
+    contactEvent('set', p, { to: a.id, set_type: off.type });
+    launch(BALL.pos, aimV(BALL.pos, off.CA, off.tfs, G), G, -3);
+    const tc = now + off.tfs, yaw = netYaw(t);
+    const old = a.task && a.task.kind === 'attack' ? a.task : null;
+    const plan = { player: a, kind: 'attack', t: tc, pt: off.CA.clone(), yaw, stand: standFor(a, 'attack', off.CA, yaw) };
+    R.plan = plan;
+    a.task = { kind: 'attack', t: tc, tJump: tc - rise(ATT_JUMP), TP: plan.stand, AS: old ? old.AS : plan.stand, tApproach: old ? old.tApproach : now, plan, jumped: old ? !!old.jumped : false };
+    a.contactT = tc;
+    off.blockers = planBlock(o, off.CA, tc);
+    return;
+  }
+  if (pl.kind === 'attack') { attackHit(p, pl); return; }
+  if (pl.kind === 'block') { blockHit(p, pl); return; }
+  if (pl.kind === 'free') {
+    R.lastAttack = { kind: 'free', team: t, player: p };
+    const Tl = W(o, rand(3, 7), rand(-3, 3)); Tl.y = BALL_R;
+    const { v } = overNet(BALL.pos, Tl, rand(1.5, 1.9), G, 0.4);
+    launch(BALL.pos, v, G, -2);
+    contactEvent('free_ball', p);
+    R.poss = o;
+    planPlay(o, 'receive', { q: QUALITY.free, react: 0.4, lunge: 0.6 });
+  }
+}
+function attackHit(p, pl) {
+  const t = p.team, o = 1 - t, off = R.offense, blockers = (off.blockers || []).filter((b) => !b.onGround || b.task);
+  const n = blockers.length, poor = off.q === 'poor';
+  R.lastAttack = { kind: 'attack', team: t, player: p };
+  const pOut = 0.05 + (poor ? 0.03 : 0), pNet = 0.03 + (poor ? 0.02 : 0), pStuff = 0.07 * n, pTouch = 0.1 * n, pTool = 0.04 * n;
+  let u = rng(), outcome;
+  for (const [name, pr] of [['out', pOut], ['net', pNet], ['stuff', pStuff], ['touch', pTouch], ['tool', pTool]]) { if ((u -= pr) < 0) { outcome = name; break; } }
+  outcome = outcome || 'clean';
+  const speed = poor ? rand(15, 19) : rand(18, 24), g = 14;
+  let shot = 'hard';
+  if (outcome === 'clean' || outcome === 'out') {
+    const Tl = new THREE.Vector3();
+    if (outcome === 'out') rng() < 0.55 ? W(o, rand(9.2, 10.8), rand(-4, 4), Tl) : Tl.set(SIDE[o] * rand(2, 8), 0, (rng() < 0.5 ? -1 : 1) * rand(4.6, 5.8));
+    else {
+      const v = rng();
+      shot = v < 0.09 ? 'tip' : v < 0.14 ? 'roll' : rng() < 0.5 ? 'line' : 'cross';
+      if (shot === 'tip') W(o, rand(1.2, 3.0), clamp(lOfAttack(o, p) + rand(-2, 2), -4.2, 4.2), Tl);
+      else if (shot === 'roll') W(o, rand(4, 6.5), rand(-3.5, 3.5), Tl);
+      else if (shot === 'line') Tl.set(SIDE[o] * rand(4, 8.6), 0, clamp(p.pos.z * 0.95, -4.3, 4.3));
+      else Tl.set(SIDE[o] * rand(3.5, 8), 0, clamp(-p.pos.z * 0.7 + rand(-1.2, 1.2), -4.3, 4.3));
+    }
+    Tl.y = BALL_R;
+    const soft = shot === 'tip' || shot === 'roll';
+    const { v } = overNet(BALL.pos, Tl, soft ? rand(0.7, 0.9) : distXZ(BALL.pos, Tl) / speed, soft ? G : g, soft ? 0.35 : 0.08);
+    launch(BALL.pos, v, soft ? G : g, soft ? 4 : 40);
+    R.poss = o;
+    if (outcome === 'clean') {
+      const L = landing(tC);
+      if (inCourt(L)) planPlay(o, 'dig', { exclude: blockers, q: QUALITY.dig, react: soft ? 0.35 : 0.22, lunge: soft ? 0.8 : 1.1, success: soft ? 0.75 : 0.5 });
+    }
+  } else if (outcome === 'net') {
+    const N = new THREE.Vector3(0, NET_H - rand(0.15, 0.7), clamp(BALL.pos.z + rand(-0.4, 0.4), -4.3, 4.3));
+    launch(BALL.pos, aimV(BALL.pos, N, Math.max(0.05, distXZ(BALL.pos, N) / speed), g), g, 40);
+  } else {                                               // the ball meets the block
+    const b = blockers.reduce((x, y) => (Math.abs(x.pos.z - BALL.pos.z) <= Math.abs(y.pos.z - BALL.pos.z) ? x : y));
+    // met at the blocker's hands: just over the net, at the height they reach at the top of the jump
+    const BP = new THREE.Vector3(SIDE[o] * 0.12, Math.min(BALL.pos.y - 0.1, REACH(b) + BLOCK_JUMP + 0.05), clamp(BALL.pos.z, b.pos.z - 0.35, b.pos.z + 0.35));
+    const tf = Math.max(0.03, BALL.pos.distanceTo(BP) / speed);
+    launch(BALL.pos, aimV(BALL.pos, BP, tf, G), G, 30);
+    R.plan = { player: b, kind: 'block', t: GM.simTime + tf, pt: BP, yaw: netYaw(o), stand: b.pos.clone(), result: outcome, blockers };
+    R.poss = o;
+  }
+  contactEvent('attack', p, { attack_type: off.type, shot: outcome === 'clean' ? shot : null, intended: outcome === 'clean' ? 'in' : outcome, blockers: n });
+}
+const lOfAttack = (o, p) => -SIDE[o] * p.pos.z;
+function blockHit(b, pl) {
+  const o = b.team, a = 1 - o, res = pl.result;
+  contactEvent('block', b, { result: res, blockers: pl.blockers.map((x) => x.id) });
+  if (res === 'stuff') {
+    R.lastAttack = { kind: 'block', team: o, player: b };
+    const Tl = W(a, rand(1.0, 3.5), clamp(-SIDE[a] * BALL.pos.z + rand(-1, 1), -4.3, 4.3)); Tl.y = BALL_R;
+    launch(BALL.pos, overNet(BALL.pos, Tl, rand(0.3, 0.45), G, 0.03).v, G, 10);   // straight back down, over the tape
+    R.poss = a;
+    planPlay(a, 'dig', { q: QUALITY.cover, react: 0.15, lunge: 1.0, success: 0.35 });
+    if (R.plan && R.plan.kind === 'dig') R.plan.cover = true;
+  } else if (res === 'touch') {
+    const Tl = W(o, rand(2.5, 5.5), rand(-3, 3)); Tl.y = 0.9;
+    launch(BALL.pos, aimV(BALL.pos, Tl, rand(1.0, 1.3), G), G, 6);
+    R.poss = o;
+    planPlay(o, 'dig', { q: QUALITY.touch, react: 0.25, lunge: 0.8, success: 0.9 });
+  } else {                                               // tool: off the block and out
+    const Tl = rng() < 0.6 ? W(o, rand(9.6, 12), rand(-4, 4)) : new THREE.Vector3(SIDE[o] * rand(1, 7), 0, (BALL.pos.z >= 0 ? 1 : -1) * rand(5.2, 7.5));
+    Tl.y = BALL_R;
+    launch(BALL.pos, aimV(BALL.pos, Tl, rand(0.7, 1.0), G), G, 10);
+    R.poss = -1;
+  }
+}
+
+/* ---------- the ball in flight and when it dies ---------- */
+const prevBall = new THREE.Vector3();
+function stepBall(dt) {
+  if (BALL.mode === 'held') {
+    const h = BALL.holder;
+    if (h.action === 'serve_ready') local(h, 0.14, h.baseY + h.jumpY + 1.0 * h.s, 0.36, BALL.pos);
+    else local(h, 0, h.baseY + h.jumpY + 1.15 * h.s, 0.4, BALL.pos);
+    BALL.vel.set(0, 0, 0);
+    return;
+  }
+  if (BALL.mode === 'dead') { stepDead(dt); return; }
+  prevBall.copy(BALL.pos);
+  const tau = GM.simTime - FL.t0;
+  flightAt(tau, BALL.pos);
+  BALL.vel.set(FL.v0.x, FL.v0.y - FL.g * tau, FL.v0.z);
+  const w = BALL.omega.length();
+  if (w > 1e-4) ballMesh.rotateOnWorldAxis(tB.copy(BALL.omega).multiplyScalar(1 / w), w * dt);
+  // the net plane
+  if (prevBall.x * BALL.pos.x < 0 || (BALL.pos.x === 0 && prevBall.x !== 0)) {
+    const u = prevBall.x / (prevBall.x - BALL.pos.x), y = lerp(prevBall.y, BALL.pos.y, u), z = lerp(prevBall.z, BALL.pos.z, u);
+    if (Math.abs(z) <= NET.length / 2 && y - BALL_R < NET_H && y + BALL_R > NET_H - NET.depth) {
+      const s = Math.sign(prevBall.x) || 1;
+      if (R.plan && R.plan.kind !== 'block') { const pp = R.plan.player; if (pp.task && pp.task.plan === R.plan) pp.task = null; R.plan = null; }
+      emit('net', { rally: R.id, team: R.last ? TEAMS[R.last.team].short : null, pos: [0, r4(y), r4(z)] });
+      launch(tA.set(s * (BALL_R + 0.02), y, z), tB.set(-0.12 * BALL.vel.x, Math.min(0, BALL.vel.y) * 0.3, 0.3 * BALL.vel.z).clone(), G, 2);
+      return;
+    }
+    if (Math.abs(z) > HALF_W + NET.antennaR && !R.ended) {
+      emit('fault', { rally: R.id, kind: 'outside_antenna', team: TEAMS[R.last.team].short });
+      endRally(1 - R.last.team, BALL.pos);
+    }
+  }
+  if (BALL.pos.y <= BALL_R) { BALL.pos.y = BALL_R; land(); return; }
+  if (Math.abs(BALL.pos.x) >= HALL_X - BALL_R || Math.abs(BALL.pos.z) >= HALL_Z - BALL_R || BALL.pos.y >= HALL.h - BALL_R) {
+    if (!R.ended) endRally(1 - R.last.team, BALL.pos);
+    toDead();
+  }
+}
+function toDead() { BALL.mode = 'dead'; if (R.plan) { R.plan.player.task = null; R.plan = null; } }
+function land() {
+  const pt = BALL.pos.clone();
+  if (!R.ended) {
+    const half = pt.x * SIDE[0] > 0 ? 0 : 1;
+    const loser = inCourt(pt) ? half : R.last.team;
+    endRally(1 - loser, pt);
+  }
+  toDead();
+  stepDead(0);
+}
+const ROLL = 0.35;                                       // rolling friction: speed lost per second, as a fraction
+function stepDead(dt) {
+  BALL.vel.y -= G * dt;
+  BALL.pos.addScaledVector(BALL.vel, dt);
+  if (BALL.pos.y < BALL_R) {
+    BALL.pos.y = BALL_R;
+    if (BALL.vel.y < -0.5) { BALL.vel.y = -BALL.vel.y * 0.62; BALL.vel.x *= 0.85; BALL.vel.z *= 0.85; }   // a bounce
+    else if (BALL.vel.y < 0) BALL.vel.y = 0;                                                          // resting on the floor
+    if (BALL.vel.y === 0) { BALL.vel.x *= 1 - ROLL * dt; BALL.vel.z *= 1 - ROLL * dt; }   // rolling
+    BALL.omega.crossVectors(UP, BALL.vel).multiplyScalar(1 / BALL_R);
+  }
+  for (const [axis, lim] of [['x', HALL_X], ['z', HALL_Z]]) if (Math.abs(BALL.pos[axis]) > lim - BALL_R) { BALL.pos[axis] = Math.sign(BALL.pos[axis]) * (lim - BALL_R); BALL.vel[axis] *= -0.5; }
+  if (BALL.pos.y > HALL.h - BALL_R) { BALL.pos.y = HALL.h - BALL_R; BALL.vel.y = -Math.abs(BALL.vel.y) * 0.5; }
+  const w = BALL.omega.length();
+  if (w > 1e-4) ballMesh.rotateOnWorldAxis(tB.copy(BALL.omega).multiplyScalar(1 / w), w * dt);
+}
+// The rally is over: the point, the reason, rotation on a side-out, the end of a set or match.
+function endRally(w, pt) {
+  R.ended = true;
+  if (R.plan) { const pp = R.plan.player; if (pp.task && pp.task.plan === R.plan) pp.task = null; R.plan = null; }
+  for (const p of players) { if (p.task && p.task.kind !== 'dig_miss') p.task = null; }
+  const A = R.lastAttack, l = 1 - w;
+  const reason = A.team === w ? { serve: 'ace', attack: 'kill', block: 'block', free: 'free_ball' }[A.kind]
+    : { serve: 'service_error', attack: 'attack_error', block: 'block_error', free: 'free_ball_error' }[A.kind];
+  stats.pts[w]++;
+  const sideOut = w !== GM.serving;
+  emit('rally_end', { rally: R.id, winner: TEAMS[w].short, reason, player: A.player.id, last_touch: R.last ? R.last.id : null,
+                      landed: pt ? [r4(pt.x), r4(pt.z)] : null, in_court: pt ? inCourt(pt) : null, side_out: sideOut, score: byTeam(stats.pts) });
+  callout(`${TEAMS[w].short} · ${{ ace: 'Ace', kill: 'Kill', block: 'Block', free_ball: 'Point', service_error: 'Service error',
+    attack_error: 'Attack error', block_error: 'Error', free_ball_error: 'Error' }[reason]}`, w !== A.team);
+  GM.phase = 'dead'; GM.endT = GM.simTime; GM.minWait = 6; GM.prepared = false; GM.fetcher = null; GM.throwAt = 0;
+  if (sideOut) {
+    GM.serving = w; TEAM[w].r++;
+    emit('rotation', { team: TEAMS[w].short, rotation: rotationNo(w) });
+  }
+  const target = GM.set === 5 ? 15 : 25;
+  if (stats.pts[w] >= target && stats.pts[w] - stats.pts[l] >= 2) {
+    stats.sets[w]++;
+    emit('set_end', { set: GM.set, winner: TEAMS[w].short, score: byTeam(stats.pts), sets: byTeam(stats.sets) });
+    callout(`Set ${GM.set} · ${TEAMS[w].short} ${stats.pts[w]}–${stats.pts[l]}`, false);
+    if (stats.sets[w] === 3) {
+      emit('match_end', { match: GM.match, winner: TEAMS[w].short, sets: byTeam(stats.sets) });
+      GM.phase = 'match_end'; GM.minWait = 15;
+    } else {
+      GM.phase = 'set_break'; GM.minWait = 20;
+    }
+  } else if (GM.set === 5 && !GM.switched5 && Math.max(...stats.pts) === 8) {
+    GM.switched5 = true; switchSides(); GM.minWait = 12;
+  }
+  renderStats();
+}
+function switchSides() {
+  SIDE[0] = -SIDE[0]; SIDE[1] = -SIDE[1];
+  emit('side_switch', { set: GM.set, court_side: byTeam(SIDE) });
+}
+function newSet() {
+  GM.set++; stats.pts = [0, 0]; GM.switched5 = false;
+  TEAM[0].r = TEAM[1].r = 0;
+  switchSides();
+  GM.serving = GM.set === 5 ? (rng() < 0.5 ? 0 : 1) : (GM.set % 2 ? GM.firstServe : 1 - GM.firstServe);
+  if (GM.set === 5) GM.firstServe5 = GM.serving;
+  emit('set_start', { set: GM.set, serving: TEAMS[GM.serving].short, court_side: byTeam(SIDE) });
+}
+function newMatch() {
+  GM.match++; GM.set = 1; stats.pts = [0, 0]; stats.sets = [0, 0]; GM.switched5 = false;
+  TEAM[0].r = TEAM[1].r = 0;
+  GM.serving = GM.firstServe = rng() < 0.5 ? 0 : 1;      // the toss
+  emit('match_start', { match: GM.match, serving: TEAMS[GM.serving].short, court_side: byTeam(SIDE) });
+}
+
+/* ---------- between rallies ---------- */
+// Lineups and homes for the next serve; the libero exchange; someone fetches the ball for the server.
+function prepare() {
+  GM.prepared = true;
+  if (GM.phase === 'set_break') newSet();
+  if (GM.phase === 'match_end') newMatch();
+  for (const t of [0, 1]) {
+    for (const ex of refreshOccupants(t, GM.serving === t)) emit('libero_replacement', { team: TEAMS[t].short, in: ex.in.id, out: ex.out.id, position: ex.in.rot });
   }
   const s = server();
-  BALL.mode = 'held'; BALL.holder = s;
-  local(s, 0.14, 1.0 * s.s, 0.36, BALL.pos);
-  emit('serve_ready', { team: TEAMS[GM.serving].short, server: s.id, set: GM.set, rotation: { [TEAMS[0].short]: GM.rotation[0], [TEAMS[1].short]: GM.rotation[1] } });
-})();
+  s.serveSpot = W(GM.serving, HALF_L + SERVE_BACK[s.serveStyle], rand(-2.5, 3.5));
+  for (const p of players) {
+    if (!p.onCourt) benchSpot(p.team, p.home);
+    else if (p === s) p.home.copy(s.serveSpot);
+    else W(p.team, ...(p.team === GM.serving ? SERVING : RECEIVE)[p.rot], p.home);
+  }
+  if (GM.fetcher && GM.fetcher.task && GM.fetcher.task.kind === 'fetch') GM.fetcher.task = null;
+  renderStats();
+  if (BALL.mode === 'held' && BALL.holder === s) return;
+  if (BALL.mode === 'held') { GM.throwAt = GM.simTime + 0.4; return; }
+  const half = BALL.pos.x * SIDE[0] >= 0 ? 0 : 1;            // a player on the side where the ball is fetches it
+  const cands = onCourt(half);
+  GM.fetcher = cands.reduce((a, b) => (distXZ(a.pos, BALL.pos) <= distXZ(b.pos, BALL.pos) ? a : b));
+  GM.fetcher.task = { kind: 'fetch' };
+}
+// To the server: thrown on the same side, rolled under the net to the other (the server then collects it).
+function throwToServer() {
+  const h = BALL.holder, s = server();
+  h.task = null; h.action = 'throw'; h.contactT = GM.simTime;
+  if (h.pos.x * s.pos.x < 0) {
+    const d = tA.set(s.pos.x - h.pos.x, 0, s.pos.z - h.pos.z), dist = d.length();
+    BALL.mode = 'dead'; BALL.holder = null; BALL.pos.y = BALL_R;
+    BALL.vel.copy(d.multiplyScalar(Math.min(7, ROLL * dist + 0.4) / dist));
+    GM.fetcher = s; s.task = { kind: 'fetch' };
+    emit('roll', { from: h.id, to: s.id });
+    return;
+  }
+  const yaw = Math.atan2(h.pos.x - s.pos.x, h.pos.z - s.pos.z);
+  const pt = local({ pos: s.pos, yaw, s: s.s }, 0, CONTACT.catch.h(s), CONTACT.catch.lz, new THREE.Vector3());
+  const tf = clamp(distXZ(h.pos, s.pos) / 9, 0.5, 1.4);
+  launch(BALL.pos, aimV(BALL.pos, pt, tf, G), G, 3);
+  const plan = setPlan(s, 'catch', GM.simTime + tf, pt, yaw);
+  plan.stand.copy(s.pos);
+  emit('throw', { from: h.id, to: s.id });
+}
+function toss() {
+  const s = server(), style = s.serveStyle;
+  GM.phase = 'rally'; R.id++; R.ended = false; R.touchTeam = -1; R.touches = 0; R.last = null; R.lastAttack = null; R.offense = null; R.poss = GM.serving;
+  const [tossT, fwd, jumpH] = { float: [0.8, 0.35, 0], jump_float: [0.95, 1.1, 0.35], jump: [1.35, 2.0, ATT_JUMP] }[style];
+  const yaw = netYaw(GM.serving);
+  s.yaw = yaw;
+  const C = local({ pos: s.pos, yaw, s: s.s }, CONTACT.serve.lx, REACH(s) + jumpH, fwd, new THREE.Vector3());
+  if (style === 'jump') C.copy(W(GM.serving, HALF_L + 0.6, -SIDE[GM.serving] * C.z)).setY(REACH(s) + jumpH);   // struck just behind the end line
+  launch(BALL.pos, aimV(BALL.pos, C, tossT, G), G, style === 'jump' ? -8 : 0);
+  BALL.mode = 'flight';
+  const plan = setPlan(s, 'serve', GM.simTime + tossT, C, yaw, { style });
+  s.task = { kind: 'serve', plan, TP: plan.stand, tJump: jumpH ? plan.t - rise(jumpH) : null, jumpH, tApproach: jumpH ? plan.t - rise(jumpH) - (style === 'jump' ? 0.75 : 0.45) : null };
+  emit('toss', { rally: R.id, player: s.id, team: TEAMS[s.team].short, style });
+}
+function flow() {
+  const now = GM.simTime;
+  if (GM.phase === 'dead' || GM.phase === 'set_break' || GM.phase === 'match_end') {
+    if (!GM.prepared && now - GM.endT > 1.5) prepare();
+    if (!GM.prepared) return;
+    const s = server();
+    if (GM.fetcher && BALL.mode === 'dead') {
+      const half = BALL.pos.x * SIDE[0] >= 0 ? 0 : 1;
+      if (GM.fetcher.team !== half && GM.fetcher !== s) {  // the ball rolled under the net: someone on that side takes it
+        GM.fetcher.task = null;
+        GM.fetcher = onCourt(half).reduce((a, b) => (distXZ(a.pos, BALL.pos) <= distXZ(b.pos, BALL.pos) ? a : b));
+        GM.fetcher.task = { kind: 'fetch' };
+      }
+      const f = GM.fetcher;
+      if (distXZ(f.pos, BALL.pos) < 0.55 && BALL.pos.y < 1.3 && BALL.vel.length() < 4) {
+        BALL.mode = 'held'; BALL.holder = f; f.task = null; f.action = f === s ? 'serve_ready' : 'carry'; GM.fetcher = null;
+        emit('pickup', { player: f.id });
+        if (f !== s) GM.throwAt = now + 0.5;
+      }
+    }
+    // a ball that died with nobody going for it (a missed catch): the nearest player on that side fetches it
+    if (BALL.mode === 'dead' && !GM.fetcher) {
+      const half = BALL.pos.x * SIDE[0] >= 0 ? 0 : 1;
+      GM.fetcher = onCourt(half).reduce((a, b) => (distXZ(a.pos, BALL.pos) <= distXZ(b.pos, BALL.pos) ? a : b));
+      GM.fetcher.task = { kind: 'fetch' };
+    }
+    // thrown (or rolled) once the server is nearly at the service spot
+    if (GM.throwAt && now >= GM.throwAt && BALL.mode === 'held' && BALL.holder !== s && distXZ(s.pos, s.serveSpot) < 1.5) { GM.throwAt = 0; throwToServer(); }
+    if (BALL.mode === 'held' && BALL.holder === s && s.action !== 'serve_ready') s.action = 'serve_ready';
+    const settled = players.every((p) => distXZ(p.pos, p.home) < 0.5);
+    if (BALL.mode === 'held' && BALL.holder === s && distXZ(s.pos, s.serveSpot) < 0.3 && now - GM.endT >= GM.minWait && (settled || now - GM.endT > GM.minWait + 10)) {
+      GM.phase = 'serve_ready'; GM.tossAt = now + rand(1.2, 3.0);
+      emit('serve_ready', { team: TEAMS[GM.serving].short, server: s.id, set: GM.set, score: byTeam(stats.pts), rotation: byTeam([rotationNo(0), rotationNo(1)]) });
+    }
+  } else if (GM.phase === 'serve_ready' && now >= GM.tossAt) toss();
+}
 
 /* ---------- movement ---------- */
 function moveToward(p, target, maxSpeed, dt, face) {
   const dx = target.x - p.pos.x, dz = target.z - p.pos.z, d = Math.hypot(dx, dz);
-  const desired = d > 0.08 ? Math.min(maxSpeed, d * 2.4) : 0;
-  p.speed = lerp(p.speed, desired, 1 - Math.exp(-6 * dt));
+  const desired = d > 0.05 ? Math.min(maxSpeed, d * 3.0) : 0;
+  p.speed = lerp(p.speed, desired, 1 - Math.exp(-7 * dt));
   if (d > 1e-3) {
     const step = Math.min(p.speed * dt, d);
     p.pos.x += (dx / d) * step; p.pos.z += (dz / d) * step;
     p.move.set(dx / d, dz / d);
   }
-  if (face) turnTo(p, face.x - p.pos.x, face.z - p.pos.z, dt, 8);
-  else if (p.speed > 0.4) turnTo(p, dx, dz, dt, 8);
+  if (face !== undefined && face !== null) {
+    if (typeof face === 'number') turnToYaw(p, face, dt, 8); else turnTo(p, face.x - p.pos.x, face.z - p.pos.z, dt, 8);
+  } else if (p.speed > 0.4) turnTo(p, dx, dz, dt, 8);
 }
-function clampCourt(p) {
+// The other half is reached around the -z post (HAR) or behind the referee's stand (MSA), never under the net.
+const CROSS_Z = [-(NET.postZ + 1.25), STAND.z + 1.5];
+function routed(p, target, out) {
+  const zc = CROSS_Z[p.team];
+  // in the crossing lane: carry on through it before turning in, clear of the post and the referee
+  if (Math.abs(p.pos.x) < 1.2 && Math.abs(p.pos.z - zc) < 0.5 && Math.abs(target.x) > 1.2) return out.set(Math.sign(target.x) * 1.5, 0, zc);
+  if (p.pos.x * target.x >= 0) return avoidRefs(p, out.copy(target));
+  const sx = Math.sign(p.pos.x);
+  if (Math.abs(p.pos.z - zc) > 0.35) return avoidRefs(p, out.set(sx * 1.2, 0, zc));
+  return out.set(-sx * 1.5, 0, zc);
+}
+// Step around a referee standing in the way rather than walking into them.
+function avoidRefs(p, tgt) {
+  for (const r of refs) {
+    if (r.baseY > 0) continue;
+    const vx = tgt.x - p.pos.x, vz = tgt.z - p.pos.z, wx = r.pos.x - p.pos.x, wz = r.pos.z - p.pos.z, vv = vx * vx + vz * vz;
+    if (vv < 1e-6 || wx * wx + wz * wz > 4) continue;
+    const u = clamp((wx * vx + wz * vz) / vv, 0, 1), cx = p.pos.x + vx * u - r.pos.x, cz = p.pos.z + vz * u - r.pos.z, c = Math.hypot(cx, cz);
+    if (u >= 1 || c > 0.65) continue;
+    const nx = c > 1e-3 ? cx / c : -vz / Math.sqrt(vv), nz = c > 1e-3 ? cz / c : vx / Math.sqrt(vv);
+    return tgt.set(r.pos.x + nx * 0.8, 0, r.pos.z + nz * 0.8);
+  }
+  return tgt;
+}
+function baseSpot(p, out) {
+  const t = p.team, row = FRONT(p.rot) ? 'front' : 'back', k = role3(p);
+  if (GM.phase !== 'rally' || !p.onCourt || R.touchTeam < 0) return out.copy(p.home);   // before the serve: hold the formation
+  if (R.poss === t && R.touchTeam === t && R.touches >= 1) return W(t, ...(row === 'front' ? OFF_FRONT : OFF_BACK)[k], out);
+  if (R.poss === t) return out.copy(p.pos);               // the ball is coming: hold, the player who takes it moves
+  return W(t, ...(row === 'front' ? DEF_FRONT : DEF_BACK)[k], out);
+}
+const tgt = new THREE.Vector3();
+function stepPlayer(p, dt) {
+  const now = GM.simTime;
+  p.actT += dt;
+  if (!p.onGround) {
+    p.jumpV -= G * dt; p.jumpY += p.jumpV * dt;
+    if (p.jumpY <= 0) { p.jumpY = 0; p.jumpV = 0; p.onGround = true; }
+    p.speed *= 1 - 3 * dt;
+    return;
+  }
+  const T = p.task;
+  let speed = 3.2, face = BALL.pos, action = null;
+  if (T && T.kind === 'contact') {
+    const pl = T.plan;
+    tgt.copy(pl.stand); speed = 6.0;
+    face = distXZ(p.pos, pl.stand) < 1.2 || now > pl.t - 0.35 ? pl.yaw : null;
+    if (T.done && now > pl.t + 0.45) p.task = null;
+  } else if (T && T.kind === 'attack') {
+    if (now < T.tApproach) { tgt.copy(T.AS); speed = 5.5; face = netYaw(p.team); action = 'ready'; }
+    else { tgt.copy(T.TP); speed = Math.max(3, distXZ(p.pos, T.TP) / Math.max(0.05, T.tJump - now)) ; face = netYaw(p.team); action = 'approach'; }
+    if (now >= T.tJump && !T.jumped) { T.jumped = true; p.jumpV = Math.sqrt(2 * G * ATT_JUMP); p.onGround = false; p.action = 'spike'; p.contactT = T.t; action = null; }
+    if (T.jumped && now > T.t + 0.6) p.task = null;
+    if (!T.plan && now > T.t + 0.3) p.task = null;     // the set never came
+  } else if (T && T.kind === 'block') {
+    tgt.copy(T.spot); speed = 4.5; face = netYaw(p.team); action = 'block_ready';
+    if (now >= T.tJump && !T.jumped) { T.jumped = true; p.jumpV = Math.sqrt(2 * G * BLOCK_JUMP); p.onGround = false; p.action = 'block'; p.contactT = T.t; action = null; }
+    if (T.jumped && now > T.t + 0.5) p.task = null;
+  } else if (T && T.kind === 'serve') {
+    const pl = T.plan;
+    face = pl.yaw;
+    if (T.jumpH) {
+      if (now < T.tApproach) tgt.copy(p.pos); else { tgt.copy(T.TP); speed = Math.max(2, distXZ(p.pos, T.TP) / Math.max(0.05, T.tJump - now)); }
+      if (now >= T.tJump && !T.jumped) { T.jumped = true; p.jumpV = Math.sqrt(2 * G * T.jumpH); p.onGround = false; }
+    } else tgt.copy(p.pos);
+    p.action = 'serve';
+    if (now > pl.t + 0.5) p.task = null;
+  } else if (T && T.kind === 'fetch') {
+    tgt.set(clamp(BALL.pos.x, -HALL_X + 0.45, HALL_X - 0.45), 0, clamp(BALL.pos.z, -HALL_Z + 0.45, HALL_Z - 0.45)); speed = 4.0; action = 'none';
+  } else if (T && T.kind === 'dig_miss') {
+    tgt.copy(T.stand); speed = 6.0; action = 'dig';
+    if (now > T.until) p.task = null;
+  } else {
+    baseSpot(p, tgt);
+    if (GM.phase === 'rally') { speed = 4.5; action = R.poss === p.team && R.touchTeam !== p.team ? 'ready' : FRONT(p.rot) && R.poss !== p.team ? 'block_ready' : 'ready'; if (!p.onCourt) action = 'none'; }
+    else if (GM.phase === 'serve_ready') { action = !p.onCourt ? 'none' : p.team === GM.serving ? (p === server() ? 'serve_ready' : FRONT(p.rot) ? 'block_ready' : 'ready') : 'ready';
+      face = p.team === GM.serving || !p.onCourt ? netYaw(p.team) : BALL.pos; }
+    else { speed = 2.6; action = BALL.holder === p ? (p === server() ? 'serve_ready' : 'carry') : 'none';
+      if (distXZ(p.pos, tgt) < 0.4) face = p.onCourt ? (p.team === GM.serving ? netYaw(p.team) : BALL.pos) : 0; else face = null; }
+    if (!p.onCourt && GM.phase === 'rally') face = BALL.pos;
+  }
+  if (action) p.action = action;
+  routed(p, tgt, tD);
+  moveToward(p, tD, speed, dt, face);
+  // on court during a rally, nobody crosses the centre line
+  if (GM.phase === 'rally' && p.onCourt) { const d = dOf(p.team, p.pos); if (d < 0.25) p.pos.x = SIDE[p.team] * 0.25; }
   p.pos.x = clamp(p.pos.x, -HALL_X + 0.4, HALL_X - 0.4);
   p.pos.z = clamp(p.pos.z, -HALL_Z + 0.4, HALL_Z - 0.4);
 }
+function stepRefs(dt) {
+  for (const r of refs) {
+    r.actT += dt;
+    moveToward(r, r.home, 2.0, dt, null);
+    const want = Math.atan2(BALL.pos.x - r.pos.x, BALL.pos.z - r.pos.z);
+    turnToYaw(r, r.homeYaw + clamp(wrapAngle(want - r.homeYaw), -1.3, 1.3), dt, 4);
+  }
+}
+
+(function setup() {
+  GM.serving = GM.firstServe = rng() < 0.5 ? 0 : 1;      // the toss
+  for (const t of [0, 1]) refreshOccupants(t, GM.serving === t);
+  const s = server();
+  s.serveSpot = W(GM.serving, HALF_L + SERVE_BACK[s.serveStyle], rand(-2.5, 3.5));
+  for (const p of players) {
+    if (!p.onCourt) benchSpot(p.team, p.home);
+    else if (p === s) p.home.copy(s.serveSpot);
+    else W(p.team, ...(p.team === GM.serving ? SERVING : RECEIVE)[p.rot], p.home);
+    p.pos.copy(p.home);
+    p.yaw = netYaw(p.team);
+  }
+  BALL.mode = 'held'; BALL.holder = s; s.action = 'serve_ready';
+  local(s, 0.14, 1.0 * s.s, 0.36, BALL.pos);
+  emit('match_start', { match: GM.match, serving: TEAMS[GM.serving].short, court_side: byTeam(SIDE) });
+  GM.prepared = true; GM.endT = -10; GM.minWait = 0;
+})();
 
 /* ---------- simulation step ---------- */
-// Placeholder until the rally: everyone holds their spot, the receiving team watches the server, the serving team
-// faces the net, and the server holds the ball.
 function simStep(dt) {
   GM.simTime += dt;
-  for (const p of players) {
-    p.actT += dt;
-    const face = p.team === GM.serving ? tA.set(p.pos.x - SIDE[p.team], 0, p.pos.z) : BALL.pos;
-    moveToward(p, p.target, 3.0, dt, face);
-    clampCourt(p);
+  if (R.plan && GM.simTime >= R.plan.t - 1e-9) { const pl = R.plan; R.plan = null; doContact(pl); }
+  stepBall(dt);
+  flow();
+  for (const p of players) stepPlayer(p, dt);
+  stepRefs(dt);
+  // body separation (not across the net during a rally: the net keeps them apart)
+  for (let a = 0; a < bodies.length; a++) for (let b = a + 1; b < bodies.length; b++) {
+    const p = bodies[a], q = bodies[b];
+    if (p.baseY !== q.baseY) continue;
+    const dx = q.pos.x - p.pos.x, dz = q.pos.z - p.pos.z, d = Math.hypot(dx, dz), min = 0.55;
+    if (d < min && d > 1e-4) {
+      if (GM.phase === 'rally' && p.pos.x * q.pos.x < 0) continue;
+      // pushed apart along the line between them, turned a little so that people meeting head-on step around each other
+      // referees stand their ground: the player steps around them
+      let pf = p.task && p.task.kind !== 'fetch' ? 0.2 : 1, qf = q.task && q.task.kind !== 'fetch' ? 0.2 : 1;
+      if (p.ref) { pf = 0; qf = 2; } else if (q.ref) { qf = 0; pf = 2; }
+      const push = (min - d) / 2;
+      const ux = (dx / d) * 0.94 - (dz / d) * 0.34, uz = (dz / d) * 0.94 + (dx / d) * 0.34;
+      p.pos.x -= ux * push * pf; p.pos.z -= uz * push * pf;
+      q.pos.x += ux * push * qf; q.pos.z += uz * push * qf;
+    }
   }
-  for (const r of refs) r.actT += dt;
-  const h = BALL.holder;
-  if (BALL.mode === 'held' && h) local(h, 0.14, 1.0 * h.s, 0.36, BALL.pos);
   // gait phase advances on the game clock, so a seed replays identical motion
   for (const p of bodies) p.stride += dt * (2 + p.speed * 1.9);
 }
@@ -1073,19 +1755,77 @@ function animate(p, dt) {
   let shLx = sn * 0.65 * a, shRx = -sn * 0.65 * a, shLz = 0.08, shRz = -0.08;
   let elL = -0.25 - 0.85 * a, elR = -0.25 - 0.85 * a;
   let lean = 0.08 + 0.18 * a, drop = 0.03 * a - 0.035 * a * Math.abs(cs), headX = -lean * 0.6;
-  if (p.action === 'ready') {                          // serve receive and defence: low, weight forward, arms out in front
-    const sway = 0.015 * Math.sin(p.stride * 0.6);    // a slight shift of weight, on the game clock
-    thighL = thighR = -0.75; kneeL = kneeR = 1.15; lean = 0.38; drop = 0.2 + sway; headX = -0.3;
-    shLx = shRx = -0.55; elL = elR = -0.35; shLz = 0.2; shRz = -0.2;
-  }
-  if (p.action === 'block_ready') {                    // at the net: upright, knees bent a little, hands up in front
-    thighL = thighR = -0.2; kneeL = kneeR = 0.4; lean = 0.04; drop = 0.05; headX = 0;
-    shLx = shRx = -1.25; elL = elR = -1.6; shLz = 0.3; shRz = -0.3;
-  }
-  if (p.action === 'serve_ready') {                    // the server: ball in the left hand at the waist
-    lean = 0.08; headX = -0.05;
-    shLx = -0.75; elL = -0.85; shLz = 0.05;
-    shRx = 0.1; elR = -0.25; shRz = -0.1;
+  // volleyball poses; tc is the time since this player's planned contact (negative before it)
+  const tc = GM.simTime - p.contactT;
+  const readyArms = () => { shLx = shRx = -0.55; elL = elR = -0.35; shLz = 0.2; shRz = -0.2; };
+  // cocked; the arm straightens overhead to meet the ball at t = 0, then follows through down. Pose targets lead the
+  // contact by 0.05 s, the lag of the joint smoothing below.
+  const spikeArms = (t) => {
+    t += 0.05;
+    if (t < -0.2) { shRx = -2.75; elR = -2.1; shRz = -0.35; shLx = -2.6; elL = -0.25; shLz = 0.15; lean = -0.12; headX = 0.25; }
+    else if (t < 0) { const u = (t + 0.2) / 0.2; shRx = lerp(-2.75, -2.85, u); elR = lerp(-2.1, -0.1, u); shRz = -0.25; shLx = lerp(-2.6, -0.9, u); elL = -0.3; lean = lerp(-0.12, 0.15, u); headX = 0.2; }
+    else if (t < 0.2) { const u = t / 0.2; shRx = lerp(-2.85, -0.6, u); elR = -0.1; shRz = -0.2; shLx = -0.6; elL = -0.4; lean = lerp(0.15, 0.3, u); }
+    else { shRx = -0.4; elR = -0.2; shLx = -0.4; elL = -0.4; lean = 0.25; }
+  };
+  const armsBack = () => { shLx = shRx = 0.75; elL = elR = -0.15; lean = 0.4; kneeL = kneeR = 1.0; thighL = thighR = -0.6; drop = 0.18; };
+  switch (p.action) {
+    case 'ready': {                                    // serve receive and defence: low, weight forward, arms out in front
+      const sway = 0.015 * Math.sin(p.stride * 0.6);  // a slight shift of weight, on the game clock
+      thighL = thighR = -0.75; kneeL = kneeR = 1.15; lean = 0.38; drop = 0.2 + sway; headX = -0.3;
+      readyArms();
+      break;
+    }
+    case 'block_ready':                                // at the net: upright, knees bent a little, hands up in front
+      thighL = thighR = -0.2; kneeL = kneeR = 0.4; lean = 0.04; drop = 0.05; headX = 0;
+      shLx = shRx = -1.25; elL = elR = -1.6; shLz = 0.3; shRz = -0.3;
+      break;
+    case 'serve_ready':                                // the server: ball in the left hand at the waist
+      lean = 0.08; headX = -0.05;
+      shLx = -0.75; elL = -0.85; shLz = 0.05;
+      shRx = 0.1; elR = -0.25; shRz = -0.1;
+      break;
+    case 'carry':
+      shLx = shRx = -1.0; elL = elR = -1.05; shLz = 0.18; shRz = -0.18;
+      break;
+    case 'catch':
+      if (tc < 0) { shLx = shRx = -1.25; elL = elR = -0.45; shLz = 0.15; shRz = -0.15; } else { shLx = shRx = -1.0; elL = elR = -1.05; shLz = 0.18; shRz = -0.18; }
+      break;
+    case 'throw': { const u = clamp(tc / 0.25, 0, 1); shLx = shRx = lerp(-1.0, -1.5, u); elL = elR = lerp(-1.05, -0.05, u); shLz = 0.15; shRz = -0.15; break; }
+    case 'pass':                                       // forearm pass: platform out in front, knees bent
+      thighL = thighR = -0.85; kneeL = kneeR = 1.2; lean = 0.35; drop = 0.25; headX = -0.25;
+      if (tc > -0.9 && tc < 0.35) { shLx = shRx = -0.6; elL = elR = -0.03; shLz = 0.04; shRz = -0.04; } else readyArms();
+      break;
+    case 'dig':                                        // lower, a lunge, the platform low
+      thighL = -1.0; thighR = -0.6; kneeL = 1.5; kneeR = 1.1; lean = 0.5; drop = 0.38; headX = -0.45;
+      shLx = shRx = -0.45; elL = elR = -0.03; shLz = 0.04; shRz = -0.04;
+      break;
+    case 'set': case 'free': {                         // overhead: hands above the forehead, extending through the ball
+      thighL = thighR = -0.35; kneeL = kneeR = 0.55; drop = 0.08; lean = -0.05; headX = 0.35;
+      const u = clamp(tc / 0.15, 0, 1);
+      shLx = shRx = lerp(-2.55, -2.85, u); elL = elR = lerp(-1.45, -0.3, u); shLz = 0.45; shRz = -0.45;
+      if (tc < -1.0) readyArms();
+      break;
+    }
+    case 'approach':                                   // running in; arms swing back on the last step
+      if (p.task && p.task.tJump && GM.simTime > p.task.tJump - 0.35) armsBack();
+      break;
+    case 'spike':
+      spikeArms(tc);
+      break;
+    case 'block':
+      shLx = shRx = tc > 0.35 ? -2.6 : -2.95; elL = elR = -0.05; shLz = 0.12; shRz = -0.12; lean = 0.08; headX = 0.15;
+      break;
+    case 'serve':
+      if (p.serveStyle === 'float') {
+        if (tc < -0.55) { lean = 0.08; shLx = -0.75; elL = -0.85; shRx = 0.1; elR = -0.25; }
+        else if (tc < -0.25) { shLx = -2.6; elL = -0.1; shRx = -2.7; elR = -1.9; shRz = -0.3; }
+        else if (tc < -0.05) { const u = (tc + 0.25) / 0.2; shRx = lerp(-2.7, -2.75, u); elR = lerp(-1.9, -0.1, u); shRz = -0.2; shLx = -1.2; elL = -0.3; }
+        else if (tc < 0.2) { const u = (tc + 0.05) / 0.25; shRx = lerp(-2.75, -1.0, u); elR = -0.1; shLx = -0.8; elL = -0.3; lean = 0.12; }
+        else { shRx = -0.9; elR = -0.1; shLx = -0.6; elL = -0.3; lean = 0.15; }
+      } else if (p.onGround && tc < 0) {
+        if (p.task && p.task.tJump && GM.simTime > p.task.tJump - 0.35) armsBack();
+      } else spikeArms(tc);
+      break;
   }
   if (!p.onGround) {                                   // tuck legs a little in the air
     const tuck = clamp(p.jumpY * 1.5, 0, 0.6);
@@ -1133,7 +1873,7 @@ let sel = 0;
 let lastHandler = players[0];
 function subjectOf(c) {
   if (c.subject === 'handler') {
-    const h = BALL.holder || (BALL.pass && BALL.pass.to) || null;
+    const h = BALL.holder || (R.plan && R.plan.kind !== 'catch' ? R.plan.player : null);   // has the ball, or plays it next
     if (h) lastHandler = h;
     return lastHandler;
   }
@@ -1494,7 +2234,7 @@ function playerState(p) {
   const keypoints = {};
   for (const n of KP_NAMES) keypoints[n] = v3(p.rig.kp[n].getWorldPosition(tW));
   return {
-    id: p.id, track: p.idx, team: TEAMS[p.team].short, number: p.num, role: p.role, libero: p.libero, rotation_position: p.rot,
+    id: p.id, track: p.idx, team: TEAMS[p.team].short, number: p.num, role: p.role, libero: p.libero, on_court: p.onCourt, rotation_position: p.rot,
     height_m: r4(1.98 * p.s),
     pos: [r4(p.pos.x), r4(p.jumpY), r4(p.pos.z)],
     vel: [r4(p.move.x * p.speed), r4(p.onGround ? 0 : p.jumpV), r4(p.move.y * p.speed)],
@@ -1589,14 +2329,14 @@ function cameraState(i, withAnnotations) {
   return out;
 }
 function snapshot(frame, withAnnotations) {
-  const byTeam = (a) => ({ [TEAMS[0].short]: a[0], [TEAMS[1].short]: a[1] });
   return {
     session: SESSION, seed: SEED, frame, t: r4(GM.simTime), wall_ms: Date.now(),
-    sport: 'volleyball', phase: GM.phase, serving: TEAMS[GM.serving].short, set: GM.set,
-    score: byTeam(stats.pts), sets: byTeam(stats.sets), rotation: byTeam(GM.rotation), court_side: byTeam(SIDE),
+    sport: 'volleyball', phase: GM.phase, match: GM.match, set: GM.set, rally: R.id, serving: TEAMS[GM.serving].short,
+    score: byTeam(stats.pts), sets: byTeam(stats.sets), rotation: byTeam([rotationNo(0), rotationNo(1)]), court_side: byTeam(SIDE),
     ball: {
-      pos: v3(BALL.pos), vel: BALL.mode === 'free' ? v3(BALL.vel) : null, state: BALL.mode,
+      pos: v3(BALL.pos), vel: BALL.mode === 'held' ? null : v3(BALL.vel), state: BALL.mode,
       holder: BALL.holder ? BALL.holder.id : null,
+      touch: GM.phase === 'rally' && R.last ? { team: TEAMS[R.touchTeam].short, count: R.touches, last: R.last.id, kind: R.lastKind } : null,
     },
     players: players.map(playerState),
     referees: refs.map(refState),
@@ -1872,7 +2612,7 @@ function manifest(frames, videoNames) {
     },
     coordinate_system: {
       units: 'metres', origin: 'centre of the court, under the net, at floor level',
-      x: `along the court; the net is the plane x = 0; ${TEAMS[0].short} plays the -x half and ${TEAMS[1].short} the +x half`, y: 'up',
+      x: 'along the court; the net is the plane x = 0. Teams change ends between sets and at 8 points in the fifth set: each groundtruth line\'s court_side gives the half each team plays (-1: -x, +1: +x); teams[].court_side here is at the start of the take', y: 'up',
       z: 'right-handed: z = x × y; the scorer\'s table and the second referee are on the -z side, the first referee\'s stand on the +z side',
       yaw: 'radians; facing direction = (sin yaw, 0, cos yaw)',
     },
@@ -2027,7 +2767,7 @@ syncPanel();
 renderStats();
 for (const p of bodies) animate(p, 1);
 // test hooks: fast-forward and inspect the game logic without rendering
-const testState = () => ({ t: r4(GM.simTime), phase: GM.phase, serving: TEAMS[GM.serving].short, set: GM.set, score: stats.pts.slice(), sets: stats.sets.slice(), events: eventSeq, ball: v3(BALL.pos) });
+const testState = () => ({ t: r4(GM.simTime), phase: GM.phase, match: GM.match, set: GM.set, rally: R.id, serving: TEAMS[GM.serving].short, score: stats.pts.slice(), sets: stats.sets.slice(), events: eventSeq, ball: v3(BALL.pos) });
 window.volleyframe = {
   advance(seconds) { for (let i = 0; i < seconds / STEP; i++) simStep(STEP); return testState(); },
   advanceTo(t, withAnimation = false) {
