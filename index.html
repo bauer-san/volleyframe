@@ -240,12 +240,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
         <div class="ov ov-bl"><span id="ov-spec">1280 × 720 · 16:9</span><span id="ov-disp">Display –</span></div>
         <div class="ov ov-call" id="ov-call"></div>
       </div>
-      <div class="returns" id="returns">
-        <button class="tile" type="button" data-cam="0"><span class="tile-badge">CAM 1</span><span class="tile-view"></span><span class="tile-meta"><b>CAM 1</b><span></span></span></button>
-        <button class="tile" type="button" data-cam="1"><span class="tile-badge">CAM 2</span><span class="tile-view"></span><span class="tile-meta"><b>CAM 2</b><span></span></span></button>
-        <button class="tile" type="button" data-cam="2"><span class="tile-badge">CAM 3</span><span class="tile-view"></span><span class="tile-meta"><b>CAM 3</b><span></span></span></button>
-        <button class="tile" type="button" data-cam="3"><span class="tile-badge">CAM 4</span><span class="tile-view"></span><span class="tile-meta"><b>CAM 4</b><span></span></span></button>
-      </div>
+      <div class="returns" id="returns"></div>
     </div>
 
     <aside class="panel" aria-label="Control desk">
@@ -255,13 +250,8 @@ button:disabled { opacity: .5; cursor: not-allowed; }
       </div>
       <div class="tabpane" id="tab-cams">
       <section>
-        <h2>Camera <em>keys 1–4</em></h2>
-        <div class="camsel" id="camsel">
-          <button type="button" data-cam="0"><small>CAM 1</small><span>Broadcast</span></button>
-          <button type="button" data-cam="1"><small>CAM 2</small><span>Behind Basket</span></button>
-          <button type="button" data-cam="2"><small>CAM 3</small><span>Player Follow</span></button>
-          <button type="button" data-cam="3"><small>CAM 4</small><span>Top-Down</span></button>
-        </div>
+        <h2>Camera <em>keys 1–9</em></h2>
+        <div class="camsel" id="camsel"></div>
         <div class="toggles">
           <label class="toggle"><input type="checkbox" id="tg-follow"> Follow a player</label>
           <label class="toggle"><input type="checkbox" id="tg-track"> Track ball</label>
@@ -355,7 +345,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
               <dt>&lt;prefix&gt;/players</dt><dd>All fourteen players (twelve on court) with 3D keypoints</dd>
               <dt>&lt;prefix&gt;/referees</dt><dd>Both referees with 3D keypoints</dd>
               <dt>&lt;prefix&gt;/player/&lt;id&gt;</dt><dd>One player, e.g. player/HAR-23</dd>
-              <dt>&lt;prefix&gt;/camera/&lt;1–4&gt;</dt><dd>K, R, t calibration plus 2D boxes</dd>
+              <dt>&lt;prefix&gt;/camera/&lt;id&gt;</dt><dd>K, R, t calibration plus 2D boxes</dd>
               <dt>&lt;prefix&gt;/events</dt><dd>serve, receive, set, attack, block, dig, rally_end, rotation, set_end … (QoS 1)</dd>
               <dt>&lt;prefix&gt;/recorder</dt><dd>Recording start and stop markers (QoS 1)</dd>
               <dt>&lt;prefix&gt;/status</dt><dd>Retained online flag and roster</dd>
@@ -364,12 +354,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
         </section>
         <section>
           <h2>Synchronized recorder <span class="pill" id="rec-pill" data-state="idle">Idle</span></h2>
-          <div class="toggles" id="rec-cams">
-            <label class="toggle"><input type="checkbox" value="0" checked> CAM 1</label>
-            <label class="toggle"><input type="checkbox" value="1" checked> CAM 2</label>
-            <label class="toggle"><input type="checkbox" value="2" checked> CAM 3</label>
-            <label class="toggle"><input type="checkbox" value="3" checked> CAM 4</label>
-          </div>
+          <div class="toggles" id="rec-cams"></div>
           <div class="field-row two">
             <label class="field">Frame rate
               <select id="rec-fps"><option value="24">24 fps</option><option value="30" selected>30 fps</option><option value="48">48 fps</option><option value="60">60 fps</option></select>
@@ -2019,13 +2004,48 @@ const DEFAULTS = [
   { name: 'Top-Down', pos: [0, HALL.h - 0.4, 0], target: [0, 0, 0], fov: 76, track: false, follow: false, subject: 'handler', res: [1280, 720] },
 ];
 const clone = (o) => JSON.parse(JSON.stringify(o));
-const cams = DEFAULTS.map((d) => ({
-  ...clone(d),
+const makeCam = (d) => ({
+  ...clone(d), def: clone(d),                          // def: what Reset this camera returns to
   cam: new THREE.PerspectiveCamera(d.fov, d.res[0] / d.res[1], 0.05, 220),
   sPos: new THREE.Vector3(), sTgt: new THREE.Vector3(), primed: false,
-}));
-document.querySelector('.brand span').textContent = `${MEN ? 'MEN' : 'WOMEN'} · 6-ON-6 INDOOR · 4-CAM`;
-document.querySelectorAll('#camsel button span, .tile .tile-meta b').forEach((el) => { el.textContent = cams[+el.closest('[data-cam]').dataset.cam].name; });
+});
+// A camera from a definition (the camera hooks and #cameras= in the URL; see "Camera hooks" in README.md):
+// name, pos [x, y, z] and target [x, y, z] (the look-at point) in metres, fov (vertical degrees) or fov_x
+// (horizontal), res [width, height] in pixels; optionally follow (a player id, or "ball_handler": pos and target are
+// then offsets from that player) and track_ball (aim at the ball). Missing fields keep `base`'s.
+const MAX_CAMS = 16;
+function cameraDef(d, i, base = {}) {
+  const where = `camera ${i + 1}`, isVec = (a) => Array.isArray(a) && a.length === 3 && a.every(Number.isFinite);
+  if (!d || typeof d !== 'object') throw new Error(`${where}: not an object`);
+  const res = d.res ?? base.res ?? [1280, 720];
+  if (!(Array.isArray(res) && res.length === 2 && res.every(Number.isFinite))) throw new Error(`${where}: res must be [width, height]`);
+  const w = clamp(Math.round(res[0] / 2) * 2, 64, 3840), h = clamp(Math.round(res[1] / 2) * 2, 64, 3840);
+  let fov = d.fov ?? base.fov ?? 50;
+  if (d.fov_x !== undefined) fov = (2 * Math.atan(Math.tan((d.fov_x * Math.PI) / 360) * (h / w)) * 180) / Math.PI;
+  if (!(fov >= 5 && fov <= 120)) throw new Error(`${where}: vertical field of view must be 5-120 degrees (got ${fov})`);
+  const pos = d.pos ?? base.pos, target = d.target ?? base.target;
+  if (!isVec(pos) || !isVec(target)) throw new Error(`${where}: pos and target must be [x, y, z]`);
+  let follow = base.follow ?? false, subject = base.subject ?? 'handler';
+  if (d.follow !== undefined) {
+    if (!d.follow) follow = false;
+    else if (d.follow === 'ball_handler') { follow = true; subject = 'handler'; }
+    else { const k = players.findIndex((p) => p.id === d.follow); if (k < 0) throw new Error(`${where}: no player ${d.follow}`); follow = true; subject = k; }
+  }
+  return { name: String(d.name ?? base.name ?? `CAM ${i + 1}`).slice(0, 40), pos: pos.map(Number), target: target.map(Number), fov: r4(fov),
+           track: !!(d.track_ball ?? base.track ?? false), follow, subject, res: [w, h] };
+}
+// #cameras=<base64url of the JSON list of definitions> in the URL starts with that layout (volleyframe.camerasHash()
+// gives it for the current cameras).
+const URL_CAMS = (() => {
+  const m = /(?:^#|&)cameras=([A-Za-z0-9_-]+)/.exec(location.hash);
+  if (!m) return null;
+  try {
+    const list = JSON.parse(atob(m[1].replace(/-/g, '+').replace(/_/g, '/')));
+    if (!Array.isArray(list) || !list.length || list.length > MAX_CAMS) throw new Error(`1-${MAX_CAMS} cameras`);
+    return list.map((d, i) => cameraDef(d, i));
+  } catch (e) { console.error(`#cameras= ignored: ${e.message}`); return null; }
+})();
+const cams = (URL_CAMS || DEFAULTS).map(makeCam);
 let sel = 0;
 let lastHandler = players[0];
 function subjectOf(c) {
@@ -2114,8 +2134,20 @@ const blitMat = new THREE.ShaderMaterial({
 const blitScene = new THREE.Scene();
 blitScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), blitMat));
 
-const tiles = [...returnsEl.querySelectorAll('.tile')];
-const tileViews = tiles.map((t) => t.querySelector('.tile-view'));
+let tiles = [], tileViews = [];
+// The camera buttons, the return monitors under the program feed and the recorder's checkboxes, one per camera.
+function buildCameraUI() {
+  const n = cams.length, esc = (t) => String(t).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+  returnsEl.innerHTML = cams.map((c, i) => `<button class="tile" type="button" data-cam="${i}"><span class="tile-badge">CAM ${i + 1}</span><span class="tile-view"></span><span class="tile-meta"><b>${esc(c.name)}</b><span></span></span></button>`).join('');
+  returnsEl.style.gridTemplateColumns = `repeat(${Math.min(4, n)}, minmax(0, 1fr))`;
+  $('camsel').innerHTML = cams.map((c, i) => `<button type="button" data-cam="${i}"><small>CAM ${i + 1}</small><span>${esc(c.name)}</span></button>`).join('');
+  $('rec-cams').innerHTML = cams.map((c, i) => `<label class="toggle"><input type="checkbox" value="${i}" checked> CAM ${i + 1}</label>`).join('');
+  tiles = [...returnsEl.querySelectorAll('.tile')];
+  tileViews = tiles.map((t) => t.querySelector('.tile-view'));
+  document.querySelectorAll('#camsel button').forEach((b) => b.addEventListener('click', () => selectCam(+b.dataset.cam)));
+  tiles.forEach((t) => t.addEventListener('click', () => selectCam(+t.dataset.cam)));
+  document.querySelector('.brand span').textContent = `${MEN ? 'MEN' : 'WOMEN'} · 6-ON-6 INDOOR · ${n}-CAM`;
+}
 let stageSize = [0, 0];
 const fit = (r, a) => { let w = r.width, h = r.width / a; if (h > r.height) { h = r.height; w = h * a; } return { w: Math.floor(w), h: Math.floor(h), x: r.left + (r.width - w) / 2, y: r.top + (r.height - h) / 2 }; };
 
@@ -2244,8 +2276,7 @@ function syncOutput() {
   $('fov-mm').textContent = `≈ ${Math.round(mm(c.fov))} mm equiv.`;
 }
 function selectCam(i) { sel = i; syncPanel(); }
-document.querySelectorAll('#camsel button').forEach((b) => b.addEventListener('click', () => selectCam(+b.dataset.cam)));
-tiles.forEach((t) => t.addEventListener('click', () => selectCam(+t.dataset.cam)));
+buildCameraUI();
 
 $('tg-track').addEventListener('change', (e) => {
   const c = cams[sel];
@@ -2299,7 +2330,7 @@ for (const id of ['res-w', 'res-h']) $(id).addEventListener('change', () => {
 });
 $('btn-reset').addEventListener('click', () => {
   const keepRes = cams[sel].res;
-  Object.assign(cams[sel], clone(DEFAULTS[sel]));
+  Object.assign(cams[sel], clone(cams[sel].def));
   if (REC.active) cams[sel].res = keepRes;      // output size stays locked while recording
   cams[sel].primed = false;
   syncPanel();
@@ -2326,7 +2357,7 @@ document.querySelectorAll('#speed button').forEach((b) => b.addEventListener('cl
 }));
 window.addEventListener('keydown', (e) => {
   if (e.target.closest && e.target.closest('input, select, textarea')) return;
-  if (e.key >= '1' && e.key <= '4') selectCam(+e.key - 1);
+  if (e.key >= '1' && e.key <= '9' && +e.key <= cams.length) selectCam(+e.key - 1);
   else if (e.code === 'Space') { e.preventDefault(); setPaused(!paused); }
 });
 
@@ -2355,7 +2386,7 @@ function updateOverlay(dt) {
   const c = cams[sel];
   $('ov-cam').textContent = `CAM ${sel + 1} · ${c.name}`;
   $('ov-tc').textContent = timecode(GM.simTime);
-  $('ov-spec').textContent = `${c.res[0]} × ${c.res[1]} · ${aspectLabel(...c.res)} · FOV ${c.fov}° · ${Math.round(mm(c.fov))} mm`;
+  $('ov-spec').textContent = `${c.res[0]} × ${c.res[1]} · ${aspectLabel(...c.res)} · FOV ${+c.fov.toFixed(1)}° · ${Math.round(mm(c.fov))} mm`;
   $('bug-h').classList.toggle('on', GM.serving === 0);   // the dot marks the serving team
   $('bug-a').classList.toggle('on', GM.serving === 1);
   if (REC.active) {
@@ -2366,7 +2397,7 @@ function updateOverlay(dt) {
   if (frameNo % 15 === 0) updateMqReadout();
   if (callTimer > 0) { callTimer -= dt; if (callTimer <= 0) $('ov-call').classList.remove('show'); }
   if (++frameNo % 6 === 0) {
-    tiles.forEach((t, i) => { t.querySelector('.tile-meta span').textContent = `${cams[i].res[0]}×${cams[i].res[1]} · ${cams[i].fov}°`; });
+    tiles.forEach((t, i) => { t.querySelector('.tile-meta span').textContent = `${cams[i].res[0]}×${cams[i].res[1]} · ${+cams[i].fov.toFixed(1)}°`; });
     if (c.track) tgtRows.forEach((r, i) => { const v = BALL.pos.getComponent(i); r.num.value = fmt(v); r.range.value = v; });
   }
 }
@@ -2542,6 +2573,21 @@ function snapshot(frame, withAnnotations) {
    ========================================================= */
 const topic = (t) => `${MQ.prefix}/${t}`;
 const spectatorInfo = (sp) => ({ id: sp.id, track: bodies.length + sp.i, seat: v3(sp.pos), height_m: r4(sp.height_m) });
+// The cameras as definitions (what setCameras takes), with their ids and horizontal field of view.
+function camerasInfo() {
+  return cams.map((c, i) => ({
+    id: i + 1, name: c.name, pos: c.pos.slice(), target: c.target.slice(), fov: c.fov,
+    fov_x: r4((2 * Math.atan(Math.tan((c.fov * Math.PI) / 360) * (c.res[0] / c.res[1])) * 180) / Math.PI), res: c.res.slice(),
+    follow: c.follow ? (c.subject === 'handler' ? 'ball_handler' : players[c.subject].id) : null, track_ball: c.track,
+  }));
+}
+function camerasChanged() {
+  sel = Math.min(sel, cams.length - 1);
+  if (!REC.active && !REC.stopping) buildCameraUI();    // while recording only setCamera can run: leave the recorder's controls alone
+  syncPanel();
+  updateCameras(1);                                       // calibration ready for the next snapshot
+  if (MQ.client && MQ.client.connected) MQ.client.publish(topic('status'), JSON.stringify(statusPayload(true)), { qos: 1, retain: true });
+}
 function statusPayload(online) {
   return {
     online, session: SESSION, seed: SEED, rate_hz: MQ.rate, recording: REC.active,
@@ -2976,6 +3022,27 @@ window.volleyframe = {
   pose() { return players.map(playerState); },
   referees() { return refs.map(refState); },
   spectators() { return SPECTATORS.map(spectatorInfo); },
+  cameras: camerasInfo,
+  // Replace all the cameras (1-16 definitions; see cameraDef). Not while recording.
+  setCameras(list) {
+    if (REC.active || REC.stopping) throw new Error('cameras cannot change while recording');
+    if (!Array.isArray(list) || !list.length || list.length > MAX_CAMS) throw new Error(`give 1-${MAX_CAMS} camera definitions`);
+    const defs = list.map((d, i) => cameraDef(d, i));
+    cams.splice(0, cams.length, ...defs.map(makeCam));
+    camerasChanged();
+    return camerasInfo();
+  },
+  // Change some fields of one camera, by its id (1-based, as in the ground truth); the rest stay as they are.
+  setCamera(id, fields) {
+    const i = id - 1, c = cams[i];
+    if (!c) throw new Error(`no camera ${id}`);
+    const d = cameraDef(fields, i, c);
+    if ((REC.active || REC.stopping) && (d.res[0] !== c.res[0] || d.res[1] !== c.res[1])) throw new Error('output size cannot change while recording');
+    Object.assign(c, d); c.def = clone(d); c.primed = false;
+    camerasChanged();
+    return camerasInfo()[i];
+  },
+  camerasHash() { return '#cameras=' + btoa(JSON.stringify(camerasInfo().map(({ id, fov_x, ...d }) => d))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); },
   snapshot(withAnnotations = true) { return snapshot(Math.floor(GM.simTime * MQ.rate), withAnnotations); },   // a groundtruth.jsonl line for now
   events() { const out = eventLog || []; eventLog = []; return out; },   // events since the last call (first call starts logging)
   profile() {

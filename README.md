@@ -209,8 +209,37 @@ That is the hand or forearm plus the ball's radius. The contact offsets in `CONT
 | CAM 4 Top-Down | Under the ceiling, looking straight down, wide enough to include the server |
 
 Every camera's position, look-at target, field of view, aspect ratio and output resolution can be changed in the
-**Cameras** tab. **Follow a player** and **Track ball** work as in hoopframe. Keys 1–4 pick the program camera, and
+**Cameras** tab. **Follow a player** and **Track ball** work as in hoopframe. Keys 1–9 pick the program camera, and
 space pauses.
+
+### Camera hooks
+
+For placing cameras from code (gym-mv3dt's layout studies), up to 16 of them. A camera definition is:
+
+```jsonc
+{ "name": "Corner ++",           // optional; default "CAM n"
+  "pos": [15.0, 7.5, 9.0],       // metres, world coordinates (see Conventions)
+  "target": [2, 0, 1],           // the point it looks at; the camera is never rolled
+  "fov": 58.7,                   // vertical field of view in degrees (5-120), or instead:
+  "fov_x": 90,                   //   horizontal field of view in degrees
+  "res": [1920, 1080],           // pixels (even, 64-3840); default 1280 × 720
+  "follow": null,                // optional: a player id or "ball_handler"; pos and target are then offsets from them
+  "track_ball": false }          // optional: aim at the ball instead of target
+```
+
+- `volleyframe.setCameras([def, …])` replaces all the cameras. `volleyframe.setCamera(id, { …some fields })` changes
+  one camera, by its id (1-based, as in the ground truth); the fields not given stay as they are. Both check the
+  definitions and throw an error naming the camera and the field. Cameras can't change while recording, but a
+  camera's position, aim and lens may change between frames of a recording through `setCamera`, as long as its
+  size stays the same; the per-frame calibration records it.
+- `volleyframe.cameras()` returns the current definitions with their `id` and `fov_x`.
+- `volleyframe.camerasHash()` returns `#cameras=<…>`, the layout encoded in the URL (base64url of the JSON list).
+  Opening the page with it, for example `index.html#seed-5&cameras=…`, starts with that layout.
+- The camera buttons, return monitors and recorder checkboxes follow the list. The labels, calibration, MQTT
+  `camera/<id>` topics and recordings cover every camera.
+- Pinhole cameras with square pixels and the principal point at the image centre. Keep cameras inside the hall
+  (|x| < 15.5, |z| < 9.5, y < 10); from outside, the walls hide part of the view.
+- Cameras don't change the game: a seed gives the same events with any layout.
 
 ## Live feed (MQTT)
 
@@ -225,7 +254,7 @@ served over HTTPS, the broker must be `wss://`.
 | `volleyframe/players` | 0 | All fourteen players (twelve on court) |
 | `volleyframe/player/<id>` | 0 | One player, e.g. `volleyframe/player/HAR-9` |
 | `volleyframe/referees` | 0 | The four officials, with the signal each is showing |
-| `volleyframe/camera/<1-4>` | 0 | Calibration `K`, `R`, `t` and, if enabled, 2D `annotations` |
+| `volleyframe/camera/<id>` | 0 | Calibration `K`, `R`, `t` and, if enabled, 2D `annotations` |
 | `volleyframe/events` | 1 | Game events (below), `recording_start`, `recording_stop` |
 | `volleyframe/recorder` | 1 | Recording start/stop markers with `take` and frame counts |
 | `volleyframe/status` | 1, retained | `online`, session, seed, roster, referees, spectators (id, track, seat, height). A last-will message flips it to `online: false` |
@@ -356,7 +385,8 @@ Phase 2 had already changed every seed compared with phase 1 (seven players per 
 
 ## Test hooks
 
-`window.volleyframe.advance(s)`, `advanceTo(t, withAnimation)`, `pose()`, `referees()`, `spectators()`, `snapshot()`, `events()`
+`window.volleyframe.advance(s)`, `advanceTo(t, withAnimation)`, `pose()`, `referees()`, `spectators()`, `cameras()`,
+`setCameras()`, `setCamera()`, `camerasHash()` (see "Camera hooks"), `snapshot()`, `events()`
 and `profile()` fast-forward, inspect and time the simulation, as hoopframe's do. `snapshot()` returns the current
 ground-truth line. `events()` returns the events since its previous call, and the first call starts the log. They
 do not render or record. To start a recording piece at time `t` with poses that match an unbroken run, call
