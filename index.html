@@ -431,9 +431,9 @@ import { Reflector } from 'three/addons/objects/Reflector.js';
 const HALF_L = 9, HALF_W = 4.5;
 const ATTACK_LINE = 3;                                 // rear edge of each attack line, from the centre line's axis
 const LINE_W = 0.05;                                   // every line is 5 cm wide
-// #net-women: 2.24 m. Men's height, 2.43 m, by default.
-const NET_WOMEN = /(^#|&)net-women(&|$)/.test(location.hash);
-const NET_H = NET_WOMEN ? 2.24 : 2.43;                // top of the net at the centre of the court
+// The women's game by default; #men in the URL for the men's (net, players' heights, speeds and the game's rates).
+const MEN = /(^#|&)men(&|$)/.test(location.hash);
+const NET_H = MEN ? 2.43 : 2.24;                       // top of the net at the centre of the court
 // net 1 m deep and 10 m long, 10 cm square mesh, 7 cm top band and 5 cm bottom band; posts 1 m outside the sidelines,
 // 2.55 m tall; antennas 1.8 m long, 10 mm across, 80 cm of it above the net, on the outer edge of each side band
 const NET = { depth: 1.0, length: 10.0, mesh: 0.1, topBand: 0.07, bottomBand: 0.05, sideBand: 0.05, postZ: HALF_W + 1.0, postH: 2.55,
@@ -446,6 +446,18 @@ const HALL_X = HALF_L + HALL.end, HALL_Z = HALF_W + HALL.side;
 // (1.20 m for the men's net, 1.01 m for the women's), and the referee's distance from the net's axis
 const STAND = { y: Math.round((NET_H - 1.23) * 100) / 100, z: NET.postZ + 0.55 };
 const SIDE = [-1, 1];                                  // team t plays the half x = SIDE[t] * (0 … HALF_L)
+// Players' heights by role (metres, each drawn within ±0.06 of these), jump heights, serve and spike speeds (m/s)
+const PROFILE = MEN ? {
+  height: { setter: 1.94, outside: 1.97, opposite: 2.00, middle: 2.04, libero: 1.85 }, attJump: 0.8, blockJump: 0.6,
+  serveSpeed: { jump: [19, 23], jump_float: [14.5, 16.5], float: [12.5, 14.5] }, spike: [18, 24], spikePoor: [15, 19],
+  serveStyles: { setter: [['jump_float', 0.5], ['float', 0.5]], outside: [['jump', 0.45], ['jump_float', 0.35], ['float', 0.2]],
+    opposite: [['jump', 0.55], ['jump_float', 0.3], ['float', 0.15]], middle: [['jump_float', 0.6], ['float', 0.4]], libero: [['float', 1]] },
+} : {
+  height: { setter: 1.80, outside: 1.86, opposite: 1.87, middle: 1.91, libero: 1.71 }, attJump: 0.62, blockJump: 0.48,
+  serveSpeed: { jump: [16, 19.5], jump_float: [13, 15], float: [11.5, 13.5] }, spike: [15, 20], spikePoor: [12.5, 16],
+  serveStyles: { setter: [['jump_float', 0.6], ['float', 0.4]], outside: [['jump', 0.2], ['jump_float', 0.6], ['float', 0.2]],
+    opposite: [['jump', 0.3], ['jump_float', 0.55], ['float', 0.15]], middle: [['jump_float', 0.7], ['float', 0.3]], libero: [['float', 1]] },
+};
 const $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -932,6 +944,19 @@ function makeAthlete(team, num, libero = false) {
   };
   return { root, pelvis, spine, head, legs, arms, blob, meshes, kp };
 }
+// a line judge's flag: 40 cm stick, 30 × 30 cm red and yellow check, held in the right hand
+function attachFlag(rig) {
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g = c.getContext('2d');
+  for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) { g.fillStyle = (i + j) % 2 ? '#f2c230' : '#d0202a'; g.fillRect(i * 16, j * 16, 16, 16); }
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+  const hand = rig.arms[1].el;                            // right forearm; the hand is 0.31 m down it
+  const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.4, 8), new THREE.MeshStandardMaterial({ color: 0x222222, roughness: 0.5 }));
+  stick.position.set(0, -0.31 - 0.18, 0.02); hand.add(stick);
+  const cloth = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.3), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.8, side: THREE.DoubleSide }));
+  cloth.rotation.y = Math.PI / 2; cloth.position.set(0, -0.31 - 0.24, 0.02 + 0.16); hand.add(cloth);
+  stick.castShadow = cloth.castShadow = true;
+}
 const contactMat = (() => {
   const c = document.createElement('canvas'); c.width = c.height = 128;
   const g = c.getContext('2d'); const grd = g.createRadialGradient(64, 64, 4, 64, 64, 64);
@@ -942,19 +967,17 @@ const contactMat = (() => {
 /* =========================================================
    Game state
    ========================================================= */
-// Bodies: each team's seven (the six of the rotation order, then the libero), then the two referees.
-const SERVE_STYLES = { setter: [['jump_float', 0.5], ['float', 0.5]], outside: [['jump', 0.45], ['jump_float', 0.35], ['float', 0.2]],
-  opposite: [['jump', 0.55], ['jump_float', 0.3], ['float', 0.15]], middle: [['jump_float', 0.6], ['float', 0.4]], libero: [['float', 1]] };
+// Bodies: each team's seven (the six of the rotation order, then the libero), then the four officials.
 const pickW = (opts) => { let u = rng() * opts.reduce((a, o) => a + o[1], 0); for (const o of opts) { if ((u -= o[1]) <= 0) return o[0]; } return opts[opts.length - 1][0]; };
 const players = [];
 for (let team = 0; team < 2; team++) LINEUP[team].forEach((m, k) => {
   const libero = m.role === 'libero';
   const p = {
     team, i: k, num: m.num, role: m.role, libero, rot: null, onCourt: false, label: `${TEAMS[team].short} #${m.num}`,
-    s: libero ? rand(0.9, 0.95) : rand(0.97, 1.05),
+    s: rand(PROFILE.height[m.role] - 0.06, PROFILE.height[m.role] + 0.06) / 1.98,   // the rig is 1.98 m tall at scale 1
     pos: new THREE.Vector3(), yaw: 0, speed: 0, move: new THREE.Vector2(0, 1), target: new THREE.Vector3(), home: new THREE.Vector3(),
     stride: rng() * 6, baseY: 0, jumpY: 0, jumpV: 0, onGround: true,
-    action: 'none', actT: 0, contactT: -1e9, task: null, serveStyle: pickW(SERVE_STYLES[m.role]),
+    action: 'none', actT: 0, contactT: -1e9, task: null, serveStyle: pickW(PROFILE.serveStyles[m.role]),
     rig: makeAthlete(team, m.num, libero),
   };
   p.idx = players.length;
@@ -962,25 +985,35 @@ for (let team = 0; team < 2; team++) LINEUP[team].forEach((m, k) => {
   p.rig.meshes.forEach((mesh) => { mesh.userData.pid = p.idx; });
   players.push(p);
 });
-// Two referees: the first on the stand at the +z post, eyes about 50 cm above the top of the net; the second on the
-// floor at the -z post, in front of the scorer's table. Both turn to follow the ball. Line judges come later.
+// Officials. The first referee (R1) stands on the stand at the +z post, eyes about 50 cm above the top of the net. The
+// second referee (R2) works the floor at the -z post, in front of the scorer's table, moving to the receiving team's
+// side for the serve and to the blocking team's side during play. Two line judges stand 1.5 m out from the corners
+// nearest each referee's right hand, (+9, +4.5) and (-9, -4.5), each watching the end line and the sideline from
+// their corner; they hold a flag in the right hand. All turn to follow the ball.
 const refs = [];
+const LJ_D = 1.5 / Math.SQRT2;
 for (const [k, spec] of [
-  { role: 'first_referee', s: 0.93, baseY: STAND.y, pos: [0, STAND.z], yaw: Math.PI },
-  { role: 'second_referee', s: 0.95, baseY: 0, pos: [0, -(NET.postZ + 0.5)], yaw: 0 },
+  { id: 'REF-1', role: 'first_referee', s: 0.93, baseY: STAND.y, pos: [0, STAND.z], yaw: Math.PI },
+  { id: 'REF-2', role: 'second_referee', s: 0.95, baseY: 0, pos: [0, -(NET.postZ + 0.5)], yaw: 0 },
+  { id: 'LJ-1', role: 'line_judge', s: 0.9, baseY: 0, pos: [HALF_L + LJ_D, HALF_W + LJ_D], corner: [1, 1] },
+  { id: 'LJ-2', role: 'line_judge', s: 0.92, baseY: 0, pos: [-(HALF_L + LJ_D), -(HALF_W + LJ_D)], corner: [-1, -1] },
 ].entries()) {
+  const yaw = spec.yaw ?? Math.atan2(-spec.pos[0], -spec.pos[1]);   // line judges face the court
   const r = {
-    ref: true, team: -1, i: -1, num: 0, label: `Referee ${k + 1}`, s: spec.s, role: spec.role,
-    pos: new THREE.Vector3(spec.pos[0], 0, spec.pos[1]), home: new THREE.Vector3(spec.pos[0], 0, spec.pos[1]), yaw: spec.yaw, homeYaw: spec.yaw,
+    ref: true, team: -1, i: -1, num: 0, label: spec.id, s: spec.s, role: spec.role, corner: spec.corner || null,
+    pos: new THREE.Vector3(spec.pos[0], 0, spec.pos[1]), home: new THREE.Vector3(spec.pos[0], 0, spec.pos[1]), yaw, homeYaw: yaw,
     speed: 0, move: new THREE.Vector2(0, 1), target: new THREE.Vector3(),
-    stride: 1.3 + 2.1 * k, baseY: spec.baseY, jumpY: 0, jumpV: 0, onGround: true, action: 'none', actT: 0, contactT: -1e9, raise: 0, crouch: 0,
+    stride: 1.3 + 2.1 * k, baseY: spec.baseY, jumpY: 0, jumpV: 0, onGround: true, action: 'none', actT: 0, contactT: -1e9,
+    signal: null, queue: [],
     rig: makeAthlete(-1, 0),
   };
+  if (spec.role === 'line_judge') attachFlag(r.rig);
   r.idx = players.length + k;
-  r.id = `REF-${k + 1}`;
+  r.id = spec.id;
   r.rig.meshes.forEach((m) => { m.userData.pid = r.idx; });
   refs.push(r);
 }
+const [R1, R2, LJ1, LJ2] = refs;
 const bodies = [...players, ...refs];
 const UP = new THREE.Vector3(0, 1, 0);
 const tA = new THREE.Vector3(), tB = new THREE.Vector3(), tC = new THREE.Vector3(), tD = new THREE.Vector3();
@@ -991,7 +1024,11 @@ const GM = { serving: 0, phase: 'dead', set: 1, match: 1, simTime: 0, endT: 0, m
 const BALL = { mode: 'held', holder: null, pos: new THREE.Vector3(), vel: new THREE.Vector3(), omega: new THREE.Vector3(), pass: null };
 const stats = { pts: [0, 0], sets: [0, 0] };
 // the rally: touches, the last player and contact, the next planned contact, the team expected to play the ball
-const R = { id: 0, touchTeam: -1, touches: 0, last: null, lastKind: '', plan: null, offense: null, poss: -1, lastAttack: null, ended: true };
+const R = { id: 0, touchTeam: -1, touches: 0, last: null, lastKind: '', plan: null, offense: null, poss: -1, lastAttack: null, ended: true, faults: [] };
+// Faults the officials call, as chances per opportunity (see README, "Faults"). Our estimates: the FIVB report gives
+// only the total errors per set, not this split.
+const FAULT = { foot: 0.003, positional: 0.001, handling: 0.006, netAttacker: 0.006, netBlocker: 0.01, centreLine: 0.002, backRow: 0.01, reach: 0.002 };
+const faultAt = (dt, team, reason, player, caller) => R.faults.push({ t: GM.simTime + dt, team, reason, player, caller });
 
 const teamOf = (t) => players.filter((p) => p.team === t);
 const onCourt = (t) => players.filter((p) => p.team === t && p.onCourt);
@@ -1089,14 +1126,15 @@ function timeDown(h) {
   return disc < 0 ? null : (-b + Math.sqrt(disc)) / (2 * a);
 }
 const rise = (h) => Math.sqrt((2 * h) / G);
-const ATT_JUMP = 0.8, BLOCK_JUMP = 0.6;
+const ATT_JUMP = PROFILE.attJump, BLOCK_JUMP = PROFILE.blockJump;
 
 /* ---------- contact geometry ----------
    Where the ball is met relative to the body, in the player's frame (lx to their left, lz forward, metres before
    scaling), and at what height. Calibrated against the rig's wrists (see README, "Contacts"). */
-const REACH = (p) => 2.2 * p.s;                          // standing reach, hand overhead
+const REACH = (p) => 2.2 * p.s;
+const SIZE = PROFILE.height.outside / 1.98;             // a typical player's scale: passes and digs are met lower in the women's game                          // standing reach, hand overhead
 const CONTACT = {
-  receive: { lx: 0, lz: 0.3, h: () => 0.85 }, dig: { lx: 0, lz: 0.25, h: () => 0.7 },
+  receive: { lx: 0, lz: 0.3, h: () => 0.85 * SIZE }, dig: { lx: 0, lz: 0.25, h: () => 0.7 * SIZE },
   set: { lx: 0, lz: -0.02, h: (p) => 2.0 * p.s }, free: { lx: 0, lz: -0.02, h: (p) => 2.0 * p.s },
   attack: { lx: -0.35, lz: 0.08, h: (p) => REACH(p) + ATT_JUMP - 0.05 }, block: { lx: 0, lz: 0.18, h: (p) => REACH(p) + BLOCK_JUMP - 0.1 },
   serve: { lx: -0.34, lz: 0.1, h: (p) => REACH(p) }, catch: { lx: 0, lz: 0.4, h: (p) => 1.2 * p.s },
@@ -1115,8 +1153,19 @@ function setPlan(player, kind, t, pt, yaw, extra = {}) {
 }
 
 /* ---------- planning the next contact ---------- */
+// The game's rates, women's or men's, tuned so that long runs match the FIVB VNL 2024 averages (README, "Statistics").
+// Reception and dig quality are chances of [perfect, good, poor, error] by serve style or situation.
+const RATES = MEN ? {
+  quality: { jump: [0.13, 0.26, 0.51, 0.10], jump_float: [0.17, 0.27, 0.50, 0.06], float: [0.22, 0.30, 0.45, 0.03] },
+  serveNet: 0.08, serveOut: 0.11, attackOut: 0.045, attackNet: 0.02, poorOut: 0.025, poorNet: 0.015,
+  stuff: 0.05, touch: 0.063, tool: 0.04, digHard: 0.56, digSoft: 0.8, cover: 0.35, digReach: 1.4, coverReach: 1.2,
+} : {
+  quality: { jump: [0.12, 0.30, 0.495, 0.085], jump_float: [0.17, 0.32, 0.45, 0.06], float: [0.22, 0.34, 0.405, 0.035] },
+  serveNet: 0.045, serveOut: 0.07, attackOut: 0.04, attackNet: 0.02, poorOut: 0.025, poorNet: 0.015,
+  stuff: 0.04, touch: 0.065, tool: 0.04, digHard: 0.7, digSoft: 0.85, cover: 0.45, digReach: 1.8, coverReach: 1.4,
+};
 const QUALITY = {
-  jump: [0.22, 0.37, 0.33, 0.08], jump_float: [0.32, 0.38, 0.25, 0.05], float: [0.40, 0.38, 0.19, 0.03],
+  ...RATES.quality,
   free: [0.6, 0.3, 0.1, 0], dig: [0.15, 0.35, 0.4, 0.10], touch: [0.4, 0.4, 0.2, 0], cover: [0.1, 0.3, 0.5, 0.1],
 };
 const QNAMES = ['perfect', 'good', 'poor', 'error'];
@@ -1240,8 +1289,8 @@ function doContact(pl) {
   if (pl.kind === 'serve') {
     R.lastAttack = { kind: 'serve', team: t, player: p };
     const style = p.serveStyle, u = rng();
-    const [speed, g, spin] = { jump: [rand(19, 23), 16, 30], jump_float: [rand(14.5, 16.5), G, 0], float: [rand(12.5, 14.5), G, 0] }[style];
-    let outcome = u < 0.06 ? 'net' : u < 0.13 ? 'out' : 'in';
+    const [speed, g, spin] = [rand(...PROFILE.serveSpeed[style]), style === 'jump' ? 16 : G, style === 'jump' ? 30 : 0];
+    let outcome = u < RATES.serveNet ? 'net' : u < RATES.serveNet + RATES.serveOut ? 'out' : 'in';
     const Tl = new THREE.Vector3();
     if (outcome === 'in') W(o, rand(2.5, 8.3), rand(-3.9, 3.9), Tl);
     else if (outcome === 'out') rng() < 0.6 ? W(o, rand(9.3, 10.6), rand(-3.5, 3.5), Tl) : W(o, rand(2, 8), (rng() < 0.5 ? -1 : 1) * rand(4.7, 5.6), Tl);
@@ -1254,6 +1303,8 @@ function doContact(pl) {
       launch(BALL.pos, v, g, spin);
     }
     contactEvent('serve', p, { style, speed: r4(BALL.vel.length()), intended: outcome });
+    if (rng() < FAULT.foot) faultAt(0, t, 'foot_fault', p, BALL.pos.x * LJ1.corner[0] > 0 ? LJ1 : LJ2);
+    if (rng() < FAULT.positional) { const ft = rng() < 0.5 ? t : o, pos = 2 + ((rng() * 5) | 0); faultAt(0, ft, 'positional_fault', onCourt(ft).find((q) => q.rot === pos), ft === t ? R1 : R2); }
     R.poss = o;
     p.action = 'serve';
     // receivers: not the setter or the front-row middle; they leave a ball that is going out (and misjudge one in ten)
@@ -1278,6 +1329,7 @@ function doContact(pl) {
   if (pl.kind === 'set') {
     const off = R.offense, a = off.attacker;
     contactEvent('set', p, { to: a.id, set_type: off.type });
+    if (rng() < FAULT.handling) faultAt(0, t, rng() < 0.6 ? 'double_contact' : 'catch', p, R1);
     launch(BALL.pos, aimV(BALL.pos, off.CA, off.tfs, G), G, -3);
     const tc = now + off.tfs, yaw = netYaw(t);
     const old = a.task && a.task.kind === 'attack' ? a.task : null;
@@ -1304,11 +1356,12 @@ function attackHit(p, pl) {
   const t = p.team, o = 1 - t, off = R.offense, blockers = (off.blockers || []).filter((b) => !b.onGround || b.task);
   const n = blockers.length, poor = off.q === 'poor';
   R.lastAttack = { kind: 'attack', team: t, player: p };
-  const pOut = 0.05 + (poor ? 0.03 : 0), pNet = 0.03 + (poor ? 0.02 : 0), pStuff = 0.07 * n, pTouch = 0.1 * n, pTool = 0.04 * n;
+  const pOut = RATES.attackOut + (poor ? RATES.poorOut : 0), pNet = RATES.attackNet + (poor ? RATES.poorNet : 0);
+  const pStuff = RATES.stuff * n, pTouch = RATES.touch * n, pTool = RATES.tool * n;
   let u = rng(), outcome;
   for (const [name, pr] of [['out', pOut], ['net', pNet], ['stuff', pStuff], ['touch', pTouch], ['tool', pTool]]) { if ((u -= pr) < 0) { outcome = name; break; } }
   outcome = outcome || 'clean';
-  const speed = poor ? rand(15, 19) : rand(18, 24), g = 14;
+  const speed = rand(...(poor ? PROFILE.spikePoor : PROFILE.spike)), g = 14;
   let shot = 'hard';
   if (outcome === 'clean' || outcome === 'out') {
     const Tl = new THREE.Vector3();
@@ -1328,7 +1381,7 @@ function attackHit(p, pl) {
     R.poss = o;
     if (outcome === 'clean') {
       const L = landing(tC);
-      if (inCourt(L)) planPlay(o, 'dig', { exclude: blockers, q: QUALITY.dig, react: soft ? 0.35 : 0.22, lunge: soft ? 0.8 : 1.1, success: soft ? 0.75 : 0.5 });
+      if (inCourt(L)) planPlay(o, 'dig', { exclude: blockers, q: QUALITY.dig, react: soft ? 0.35 : 0.2, lunge: soft ? 0.8 + RATES.digReach / 3 : RATES.digReach, success: soft ? RATES.digSoft : RATES.digHard });
     }
   } else if (outcome === 'net') {
     const N = new THREE.Vector3(0, NET_H - rand(0.15, 0.7), clamp(BALL.pos.z + rand(-0.4, 0.4), -4.3, 4.3));
@@ -1343,6 +1396,14 @@ function attackHit(p, pl) {
     R.poss = o;
   }
   contactEvent('attack', p, { attack_type: off.type, shot: outcome === 'clean' ? shot : null, intended: outcome === 'clean' ? 'in' : outcome, blockers: n });
+  if (rng() < FAULT.netAttacker) faultAt(0.1, t, 'net_touch', p, R2);
+  if (rng() < FAULT.centreLine) faultAt(0.42, t, 'centre_line', p, R2);
+  if ((off.type === 'pipe' || off.type === 'back_right') && rng() < FAULT.backRow) faultAt(0, t, 'back_row_attack', p, R2);
+  for (const b of blockers) {
+    if (rng() < FAULT.netBlocker) faultAt(0.05, o, 'net_touch', b, R2);
+    if (rng() < FAULT.reach) faultAt(0, o, 'reaching_beyond_net', b, R1);
+    if (rng() < FAULT.centreLine) faultAt(0.35, o, 'centre_line', b, R2);
+  }
 }
 const lOfAttack = (o, p) => -SIDE[o] * p.pos.z;
 function blockHit(b, pl) {
@@ -1353,7 +1414,7 @@ function blockHit(b, pl) {
     const Tl = W(a, rand(1.0, 3.5), clamp(-SIDE[a] * BALL.pos.z + rand(-1, 1), -4.3, 4.3)); Tl.y = BALL_R;
     launch(BALL.pos, overNet(BALL.pos, Tl, rand(0.3, 0.45), G, 0.03).v, G, 10);   // straight back down, over the tape
     R.poss = a;
-    planPlay(a, 'dig', { q: QUALITY.cover, react: 0.15, lunge: 1.0, success: 0.35 });
+    planPlay(a, 'dig', { q: QUALITY.cover, react: 0.15, lunge: RATES.coverReach, success: RATES.cover });
     if (R.plan && R.plan.kind === 'dig') R.plan.cover = true;
   } else if (res === 'touch') {
     const Tl = W(o, rand(2.5, 5.5), rand(-3, 3)); Tl.y = 0.9;
@@ -1396,8 +1457,7 @@ function stepBall(dt) {
       return;
     }
     if (Math.abs(z) > HALF_W + NET.antennaR && !R.ended) {
-      emit('fault', { rally: R.id, kind: 'outside_antenna', team: TEAMS[R.last.team].short });
-      endRally(1 - R.last.team, BALL.pos);
+      endRally(1 - R.last.team, null, { reason: 'outside_antenna', team: R.last.team, player: R.last, caller: z > 0 ? LJ1 : LJ2 });
     }
   }
   if (BALL.pos.y <= BALL_R) { BALL.pos.y = BALL_R; land(); return; }
@@ -1434,26 +1494,33 @@ function stepDead(dt) {
   if (w > 1e-4) ballMesh.rotateOnWorldAxis(tB.copy(BALL.omega).multiplyScalar(1 / w), w * dt);
 }
 // The rally is over: the point, the reason, rotation on a side-out, the end of a set or match.
-function endRally(w, pt) {
+// The rally is over, by the ball (pt: where it landed or left play) or by a fault (who, what, called by which official).
+const FAULT_NAMES = { foot_fault: 'Foot fault', positional_fault: 'Positional fault', double_contact: 'Double contact', catch: 'Catch',
+  net_touch: 'Net touch', centre_line: 'Centre line', back_row_attack: 'Back-row attack', reaching_beyond_net: 'Reaching over', outside_antenna: 'Outside the antenna' };
+function endRally(w, pt, fault = null) {
   R.ended = true;
   if (R.plan) { const pp = R.plan.player; if (pp.task && pp.task.plan === R.plan) pp.task = null; R.plan = null; }
   for (const p of players) { if (p.task && p.task.kind !== 'dig_miss') p.task = null; }
   const A = R.lastAttack, l = 1 - w;
-  const reason = A.team === w ? { serve: 'ace', attack: 'kill', block: 'block', free: 'free_ball' }[A.kind]
+  const reason = fault ? fault.reason : A.team === w ? { serve: 'ace', attack: 'kill', block: 'block', free: 'free_ball' }[A.kind]
     : { serve: 'service_error', attack: 'attack_error', block: 'block_error', free: 'free_ball_error' }[A.kind];
+  const who = fault ? fault.player : A.player;
+  if (fault) emit('fault', { rally: R.id, kind: fault.reason, team: TEAMS[fault.team].short, player: fault.player.id, called_by: fault.caller.id });
   stats.pts[w]++;
   const sideOut = w !== GM.serving;
-  emit('rally_end', { rally: R.id, winner: TEAMS[w].short, reason, player: A.player.id, last_touch: R.last ? R.last.id : null,
+  emit('rally_end', { rally: R.id, winner: TEAMS[w].short, reason, player: who.id, last_touch: R.last ? R.last.id : null,
                       landed: pt ? [r4(pt.x), r4(pt.z)] : null, in_court: pt ? inCourt(pt) : null, side_out: sideOut, score: byTeam(stats.pts) });
-  callout(`${TEAMS[w].short} · ${{ ace: 'Ace', kill: 'Kill', block: 'Block', free_ball: 'Point', service_error: 'Service error',
+  callout(`${TEAMS[w].short} · ${fault ? FAULT_NAMES[fault.reason] : { ace: 'Ace', kill: 'Kill', block: 'Block', free_ball: 'Point', service_error: 'Service error',
     attack_error: 'Attack error', block_error: 'Error', free_ball_error: 'Error' }[reason]}`, w !== A.team);
   GM.phase = 'dead'; GM.endT = GM.simTime; GM.minWait = 6; GM.prepared = false; GM.fetcher = null; GM.throwAt = 0;
   if (sideOut) {
     GM.serving = w; TEAM[w].r++;
     emit('rotation', { team: TEAMS[w].short, rotation: rotationNo(w) });
   }
+  callOfficials(w, l, pt, fault, reason);
   const target = GM.set === 5 ? 15 : 25;
   if (stats.pts[w] >= target && stats.pts[w] - stats.pts[l] >= 2) {
+    officialDo(R1, 4.2, 'end_of_set', 2.0);
     stats.sets[w]++;
     emit('set_end', { set: GM.set, winner: TEAMS[w].short, score: byTeam(stats.pts), sets: byTeam(stats.sets) });
     callout(`Set ${GM.set} · ${TEAMS[w].short} ${stats.pts[w]}–${stats.pts[l]}`, false);
@@ -1534,7 +1601,7 @@ function throwToServer() {
 }
 function toss() {
   const s = server(), style = s.serveStyle;
-  GM.phase = 'rally'; R.id++; R.ended = false; R.touchTeam = -1; R.touches = 0; R.last = null; R.lastAttack = null; R.offense = null; R.poss = GM.serving;
+  GM.phase = 'rally'; R.id++; R.ended = false; R.touchTeam = -1; R.touches = 0; R.last = null; R.lastAttack = null; R.offense = null; R.poss = GM.serving; R.faults = [];
   const [tossT, fwd, jumpH] = { float: [0.8, 0.35, 0], jump_float: [0.95, 1.1, 0.35], jump: [1.35, 2.0, ATT_JUMP] }[style];
   const yaw = netYaw(GM.serving);
   s.yaw = yaw;
@@ -1578,6 +1645,7 @@ function flow() {
     const settled = players.every((p) => distXZ(p.pos, p.home) < 0.5);
     if (BALL.mode === 'held' && BALL.holder === s && distXZ(s.pos, s.serveSpot) < 0.3 && now - GM.endT >= GM.minWait && (settled || now - GM.endT > GM.minWait + 10)) {
       GM.phase = 'serve_ready'; GM.tossAt = now + rand(1.2, 3.0);
+      officialDo(R1, 0, 'whistle', 0, 0, { for: 'serve' }); officialDo(R1, 0.05, 'authorize_serve', 1.0, SIDE[GM.serving], { team: GM.serving });
       emit('serve_ready', { team: TEAMS[GM.serving].short, server: s.id, set: GM.set, score: byTeam(stats.pts), rotation: byTeam([rotationNo(0), rotationNo(1)]) });
     }
   } else if (GM.phase === 'serve_ready' && now >= GM.tossAt) toss();
@@ -1687,12 +1755,57 @@ function stepPlayer(p, dt) {
   p.pos.z = clamp(p.pos.z, -HALL_Z + 0.4, HALL_Z - 0.4);
 }
 function stepRefs(dt) {
+  const now = GM.simTime;
+  // R2: the receiving team's side for the serve, the blocking team's side (opposite the team with the ball) in play
+  let x2 = 0;
+  if (GM.phase === 'serve_ready' || (GM.phase === 'rally' && R.touchTeam < 0)) x2 = SIDE[1 - GM.serving] * 1.0;
+  else if (GM.phase === 'rally' && R.poss >= 0) x2 = SIDE[1 - R.poss] * 1.0;
+  R2.home.x = x2;
   for (const r of refs) {
     r.actT += dt;
-    moveToward(r, r.home, 2.0, dt, null);
+    moveToward(r, r.home, r === R2 ? 2.5 : 2.0, dt, null);
     const want = Math.atan2(BALL.pos.x - r.pos.x, BALL.pos.z - r.pos.z);
     turnToYaw(r, r.homeYaw + clamp(wrapAngle(want - r.homeYaw), -1.3, 1.3), dt, 4);
+    while (r.queue.length && now >= r.queue[0].at) {
+      const q = r.queue.shift();
+      if (q.name === 'whistle') { emit('whistle', { official: r.id, role: r.role, for: q.for }); continue; }
+      r.signal = { name: q.name, side: q.side, t0: now, until: now + q.dur };
+      emit('signal', { official: r.id, role: r.role, signal: q.name, side: q.side || null, ...(q.team !== undefined ? { team: TEAMS[q.team].short } : {}) });
+    }
+    if (r.signal && now >= r.signal.until) r.signal = null;
+    r.action = r.signal ? 'signal' : 'none';
   }
+}
+// Queue an official's whistle or signal `at` seconds from now; side is the half of the court it points to (±1 in x).
+const officialDo = (r, at, name, dur = 0, side = 0, extra = {}) => { r.queue.push({ at: GM.simTime + at, name, dur, side, ...extra }); r.queue.sort((a, b) => a.at - b.at); };
+// The line judge watching the line nearest a point (end line or sideline from their corner), if within 1.5 m of it.
+function lineJudgeFor(pt) {
+  const lines = [[Math.abs(Math.abs(pt.x) - HALF_L), Math.sign(pt.x)], [Math.abs(Math.abs(pt.z) - HALF_W), Math.sign(pt.z)]];
+  const [d, sgn] = lines[0][0] <= lines[1][0] ? lines[0] : lines[1];
+  if (d > 1.5) return null;
+  const xLine = lines[0][0] <= lines[1][0];
+  return (xLine ? LJ1.corner[0] : LJ1.corner[1]) === sgn ? LJ1 : LJ2;
+}
+// After the rally: whistle, the line judge's flag, then R1 (and R2) show the team to serve and the nature of the fault.
+function callOfficials(w, l, pt, fault, reason) {
+  const serveSide = SIDE[GM.serving];
+  let nature, natSide = 0, lj = null, ljSig = null, caller = R1, t = 0.15;
+  if (fault) {
+    nature = fault.reason === 'outside_antenna' ? 'ball_out' : fault.reason; natSide = SIDE[fault.team]; caller = fault.caller;
+    if (caller.role === 'line_judge') { lj = caller; ljSig = fault.reason === 'foot_fault' ? 'foot_fault' : 'antenna'; }
+  } else if (pt) {
+    const inside = inCourt(pt);
+    const touched = !inside && R.last && R.last.team === l && ['block', 'receive', 'dig', 'set', 'free'].includes(R.lastKind);
+    nature = inside ? 'ball_in' : touched ? 'ball_touched' : 'ball_out'; natSide = Math.sign(pt.x) || 1;
+    lj = lineJudgeFor(pt); ljSig = inside ? 'in' : touched ? 'touched' : 'out';
+  } else nature = 'ball_out';
+  if (caller === R2) { officialDo(R2, 0, 'whistle', 0, 0, { for: reason }); officialDo(R2, 0.3, nature, 1.4, natSide); t = 0.6; }
+  else if (caller === R1) { officialDo(R1, 0, 'whistle', 0, 0, { for: reason }); t = 0.4; }
+  if (lj) officialDo(lj, caller === lj ? 0.05 : 0.2, ljSig, 1.6, natSide);
+  if (caller !== R1) officialDo(R1, t, 'whistle', 0, 0, { for: reason });
+  officialDo(R1, t + 0.5, 'team_to_serve', 1.3, serveSide, { team: GM.serving });
+  officialDo(R2, t + 0.6, 'team_to_serve', 1.2, serveSide, { team: GM.serving });
+  officialDo(R1, t + 1.9, nature, 1.5, natSide);
 }
 
 (function setup() {
@@ -1716,6 +1829,7 @@ function stepRefs(dt) {
 /* ---------- simulation step ---------- */
 function simStep(dt) {
   GM.simTime += dt;
+  if (!R.ended) for (const f of R.faults) if (GM.simTime >= f.t - 1e-9) { endRally(1 - f.team, null, f); break; }
   if (R.plan && GM.simTime >= R.plan.t - 1e-9) { const pl = R.plan; R.plan = null; doContact(pl); }
   stepBall(dt);
   flow();
@@ -1815,6 +1929,34 @@ function animate(p, dt) {
     case 'block':
       shLx = shRx = tc > 0.35 ? -2.6 : -2.95; elL = elR = -0.05; shLz = 0.12; shRz = -0.12; lean = 0.08; headX = 0.15;
       break;
+    case 'signal': {                                   // an official's hand or flag signal (see README, "Officials")
+      const sg = p.signal, ts = GM.simTime - sg.t0;
+      const leftSide = sg.side * Math.cos(p.yaw) > 0;      // is the side it points to on the official's left?
+      const arm = (x, z, e) => { if (leftSide) { shLx = x; shLz = z; elL = e; } else { shRx = x; shRz = -z; elR = e; } };
+      lean = 0.02; headX = 0;
+      switch (sg.name) {
+        case 'authorize_serve': arm(-0.3, 1.35, -0.9 * (0.5 + 0.5 * Math.sin(ts * 9))); break;   // beckoning toward the server
+        case 'team_to_serve': arm(-0.2, 1.5, 0); break;                                         // arm out to that team's side
+        case 'ball_in': arm(-0.5, 0.55, 0); break;                                              // pointing to the floor
+        case 'ball_out': shLx = shRx = -1.3; elL = elR = -1.75; shLz = 0.25; shRz = -0.25; break; // forearms up, palms in
+        case 'ball_touched': shRx = -1.3; elR = -1.75; shLx = -1.9; elL = -0.7 + 0.15 * Math.sin(ts * 12); shLz = -0.2; break;
+        case 'net_touch': arm(-0.7, 1.1, 0); break;                                             // the side of the net
+        case 'centre_line': case 'foot_fault': shRx = -0.75; elR = 0; break;                    // pointing to the line
+        case 'double_contact': case 'four_hits': shRx = -2.8; elR = -0.1; break;
+        case 'catch': shRx = -0.4; elR = -clamp(ts / 0.8, 0, 1) * 1.6; break;                   // forearm lifted slowly
+        case 'back_row_attack': shRx = -2.0; elR = -1.6 + 1.6 * clamp((ts % 0.8) / 0.4, 0, 1); break;   // forearm down
+        case 'reaching_beyond_net': shRx = -1.65; elR = -0.15; break;                           // hand over the net
+        case 'positional_fault': shRx = -1.4 + 0.15 * Math.sin(ts * 10); shRz = -0.15 * Math.cos(ts * 10); elR = -0.3; break;
+        case 'end_of_set': shLx = shRx = -1.15; elL = elR = -1.6; shLz = -0.45; shRz = 0.45; break;   // forearms crossed
+        // line judges, flag in the right hand
+        case 'in': shRx = -0.45; elR = 0; shRz = -0.35; break;                                  // flag pointed down
+        case 'out': shRx = -2.95; elR = 0; break;                                               // flag straight up
+        case 'touched': shRx = -2.95; elR = 0; shLx = -2.75; elL = -0.6; shLz = -0.25; break;    // palm on top of the flag
+        case 'antenna': case 'foot_fault_flag': shRx = -2.8; shRz = -0.35 * Math.sin(ts * 10); elR = 0; shLx = -1.5; elL = 0; break;
+      }
+      if (p.role === 'line_judge' && sg.name === 'foot_fault') { shRx = -2.8; shRz = -0.35 * Math.sin(ts * 10); elR = 0; shLx = -0.6; elL = 0; }   // wave, point to the line
+      break;
+    }
     case 'serve':
       if (p.serveStyle === 'float') {
         if (tc < -0.55) { lean = 0.08; shLx = -0.75; elL = -0.85; shRx = 0.1; elR = -0.25; }
@@ -1868,6 +2010,7 @@ const cams = DEFAULTS.map((d) => ({
   cam: new THREE.PerspectiveCamera(d.fov, d.res[0] / d.res[1], 0.05, 220),
   sPos: new THREE.Vector3(), sTgt: new THREE.Vector3(), primed: false,
 }));
+document.querySelector('.brand span').textContent = `${MEN ? 'MEN' : 'WOMEN'} · 6-ON-6 INDOOR · 4-CAM`;
 document.querySelectorAll('#camsel button span, .tile .tile-meta b').forEach((el) => { el.textContent = cams[+el.closest('[data-cam]').dataset.cam].name; });
 let sel = 0;
 let lastHandler = players[0];
@@ -2249,7 +2392,7 @@ function refState(r) {
   return {
     id: r.id, track: r.idx, role: r.role, height_m: r4(1.98 * r.s),
     pos: [r4(r.pos.x), r4(r.baseY), r4(r.pos.z)], vel: [r4(r.move.x * r.speed), 0, r4(r.move.y * r.speed)],
-    yaw: r4(r.yaw), speed: r4(r.speed), keypoints,
+    yaw: r4(r.yaw), speed: r4(r.speed), signal: r.signal ? r.signal.name : null, keypoints,
   };
 }
 function projectPt(cam, w, h, v, out) {
