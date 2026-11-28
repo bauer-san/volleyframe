@@ -28,7 +28,7 @@ step.
   hoopframe's lacquered maple.
 - **Hall:** the free zone extends 6.5 m beyond the end lines and 5 m beyond the sidelines, with walls at its edge.
   The clear height is 10 m, with LED panels in the ceiling. The scorer's table and both team benches are on the `-z`
-  side, and two rows of spectator benches are on the `+z` side.
+  side, and two rows of spectator benches (the back row higher) are on the `+z` side, with 42 seated spectators.
 - **Net:** the top of the net is at 2.24 m (women, the default), or 2.43 m with `#men`. The net is 1 m deep
   and 10 m long, with a 10 cm black mesh, a 7 cm white top band, a 5 cm bottom band and 5 cm side bands over the
   sidelines. Red-and-white antennas (1.8 m long, 10 mm across, 80 cm above the net) sit on the outer edge of each
@@ -228,7 +228,7 @@ served over HTTPS, the broker must be `wss://`.
 | `volleyframe/camera/<1-4>` | 0 | Calibration `K`, `R`, `t` and, if enabled, 2D `annotations` |
 | `volleyframe/events` | 1 | Game events (below), `recording_start`, `recording_stop` |
 | `volleyframe/recorder` | 1 | Recording start/stop markers with `take` and frame counts |
-| `volleyframe/status` | 1, retained | `online`, session, seed, roster, referees. A last-will message flips it to `online: false` |
+| `volleyframe/status` | 1, retained | `online`, session, seed, roster, referees, spectators (id, track, seat, height). A last-will message flips it to `online: false` |
 
 Every message carries `session`, `frame`, `t` (simulation seconds) and `wall_ms`. The topic prefix can be changed.
 
@@ -292,9 +292,12 @@ The layout is hoopframe's, so tools built for hoopframe's output read it. Basket
   "referees": [{ "id": "REF-1", "track": 14, "role": "first_referee", "height_m": 1.84, "pos": [0, 1.01, 6.05],
                  "vel": [0, 0, 0], "yaw": 3.14, "speed": 0, "signal": "team_to_serve", "keypoints": { /* same 18 joints */ } }],
   "cameras": [{ "id": 1, "name": "End High", "K": [[]], "R": [[]], "t": [], "annotations": {
-    "players": [{ "id": "HAR-9", "track": 1, "in_frame": true, "bbox": [x, y, w, h], "occlusion": 0.0,
+    "players": [{ "id": "HAR-9", "track": 1, "in_frame": true, "bbox": [x, y, w, h], "occlusion": 0.0, "net_occlusion": 0.25,
                   "keypoints_2d": [[u, v, visibility]] /* … */ }],
-    "referees": [], "ball": { "in_frame": true, "center": [u, v], "radius_px": 3.1 /* … */ } } }]
+    "referees": [],
+    "spectators": [{ "id": "SPEC-1", "track": 18, "in_frame": true, "truncated": false, "bbox": [x, y, w, h],
+                     "bbox_unclipped": [x, y, w, h], "depth_m": 17.2, "occlusion": 0.0, "net_occlusion": 0.0 }],
+    "ball": { "in_frame": true, "center": [u, v], "radius_px": 3.1, "occluded": false, "behind_net": false /* … */ } } }]
 }
 ```
 
@@ -319,12 +322,23 @@ The layout is hoopframe's, so tools built for hoopframe's output read it. Basket
 - **Cameras:** pinhole, no distortion, OpenCV convention: `[u v 1]ᵀ ~ K (R·X + t)`.
 - **Keypoints:** `head_top, head, neck, shoulder_l/r, elbow_l/r, wrist_l/r, pelvis, hip_l/r, knee_l/r,
   ankle_l/r, toe_l/r`. 2D visibility: `0` behind the camera, `1` outside the image, `2` inside the image.
-- **Occlusion:** the fraction of head, pelvis and both knees hidden by other players' and referees' bodies. The net,
-  posts, referee stand, furniture and spectators are not tested.
+- **Occlusion:** each person has test points (players and officials: head, pelvis, both knees; spectators: head,
+  chest, lap), and each is checked along the line of sight from the camera:
+  - `occlusion` is the fraction hidden by something solid: another player or official, a spectator, a post or its
+    padding, the referee stand, the scorer's table, chairs and benches, or the net's bands and antennas.
+  - `net_occlusion` is the fraction seen only through the net's 10 cm mesh, so partly hidden.
+  - For the ball, `occluded` and `behind_net` are the same tests on its centre.
+
+  Self-occlusion is not tested, and the walls, the hall's floor and the ceiling are not occluders.
+- **Spectators:** 42 seated figures on the `+z` benches, labelled in every camera like the players but without
+  keypoints: `SPEC-1` … `SPEC-42` with `track` 18–59. A spectator partly behind the camera is not labelled
+  (`in_frame: false`). They don't move, so their seats and heights are in `manifest.json`, the `status` message and
+  `window.volleyframe.spectators()`, not in every line. Spectator labels add about 30 kB per ground-truth line with
+  four cameras (about 80 kB in all).
 - **IDs:** players are `<team>-<number>`. `track` is 0–6 for HAR and 7–13 for MSA, in rotation order (setter,
   outside, middle, opposite, outside, middle, libero). Officials are `REF-1` (first referee), `REF-2` (second),
-  `LJ-1` and `LJ-2` (line judges at the `+x+z` and `-x-z` corners), with `track` 14–17. Track numbers are stable
-  for the whole session.
+  `LJ-1` and `LJ-2` (line judges at the `+x+z` and `-x-z` corners), with `track` 14–17; spectators follow at 18–59.
+  Track numbers are stable for the whole session.
 
 ## Reproducibility
 
@@ -334,13 +348,15 @@ and in 10 s jumps gives identical events. The seed decides the tosses, each play
 and every outcome in the game. Cosmetic detail (floor texture, spectators, ball and jersey textures, the referees'
 looks) uses its own fixed generator.
 
+Spectator labels and the occlusion tests don't change the game: a seed gives the same events as before them.
+
 Phase 3 changed the game for every seed compared with phase 2: the women's game is now the default (different net,
 heights and speeds), the rates are retuned, and the faults draw on the seed. `#men` games also differ from phase 2's.
 Phase 2 had already changed every seed compared with phase 1 (seven players per team, the whole game seeded).
 
 ## Test hooks
 
-`window.volleyframe.advance(s)`, `advanceTo(t, withAnimation)`, `pose()`, `referees()`, `snapshot()`, `events()`
+`window.volleyframe.advance(s)`, `advanceTo(t, withAnimation)`, `pose()`, `referees()`, `spectators()`, `snapshot()`, `events()`
 and `profile()` fast-forward, inspect and time the simulation, as hoopframe's do. `snapshot()` returns the current
 ground-truth line. `events()` returns the events since its previous call, and the first call starts the log. They
 do not render or record. To start a recording piece at time `t` with poses that match an unbroken run, call
@@ -353,6 +369,8 @@ do not render or record. To start a recording piece at time `t` with poses that 
 - The rig's arms are shorter than real arms (from hoopframe's athlete model), so balls are met lower than in real
   play: a women's spike about 2.65 m up instead of nearer 3 m.
 - Officials' hands have no fingers; signals that count fingers are shown as a raised arm.
+- Spectators are simple seated figures (a body and a head, in shirt colours), labelled but not animated, and much
+  plainer than the players. A detector trained here may not learn real spectators well.
 - No air drag. Topspin is a constant extra downward pull, and float serves don't wobble.
 - Players don't collide with the net, posts, stand or furniture: the centre line stops them during play, and
   between rallies they walk round the posts to change sides. They step round each other and round the referees.

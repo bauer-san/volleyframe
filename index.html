@@ -639,6 +639,9 @@ let reflectArmed = false;
   reflector.onBeforeRender = function (r, s, c) { if (!reflectArmed) return; reflectArmed = false; original.call(this, r, s, c); };
 }
 /* ---------- hall: walls, ceiling panels, scorer's table, team benches, spectators ---------- */
+// Solid things that can hide a person or the ball from a camera (posts, stand, furniture, the net's bands and
+// antennas), and the spectators: both are filled in while the hall and net are built. See "Occlusion" in README.md.
+const OCCLUDERS = [], SPECTATORS = [], SPECTATOR_MESHES = [];
 (function buildHall() {
   const ex = HALL_X, ez = HALL_Z, H = HALL.h;
   // white paint in a brightly lit hall: mostly bounce light, which the direct lights here don't model
@@ -663,24 +666,24 @@ let reflectArmed = false;
   const dark = new THREE.MeshStandardMaterial({ color: 0x23272e, roughness: 0.7 });
   const tz = -(HALF_W + 3.0);
   const table = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.76, 0.8), dark);
-  table.position.set(0, 0.38, tz); table.castShadow = true; table.receiveShadow = true; scene.add(table);
+  table.position.set(0, 0.38, tz); table.castShadow = true; table.receiveShadow = true; scene.add(table); OCCLUDERS.push(table);
   const top = new THREE.Mesh(new THREE.BoxGeometry(3.3, 0.04, 0.9), new THREE.MeshStandardMaterial({ color: 0x0c0e12, roughness: 0.25 }));
-  top.position.set(0, 0.78, tz); scene.add(top);
+  top.position.set(0, 0.78, tz); scene.add(top); OCCLUDERS.push(top);
   for (const x of [-1.1, 0, 1.1]) {
     const ch = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.9, 0.45), dark);
-    ch.position.set(x, 0.45, tz - 0.7); ch.castShadow = true; scene.add(ch);
+    ch.position.set(x, 0.45, tz - 0.7); ch.castShadow = true; scene.add(ch); OCCLUDERS.push(ch);
   }
   const benchMat = new THREE.MeshStandardMaterial({ color: 0x2a2a2c, roughness: 0.7 });
   for (const s of [-1, 1]) {
     const b = new THREE.Mesh(new THREE.BoxGeometry(4.5, 0.45, 0.45), benchMat);
-    b.position.set(s * 5.25, 0.225, -(ez - 0.5)); b.castShadow = true; scene.add(b);
+    b.position.set(s * 5.25, 0.225, -(ez - 0.5)); b.castShadow = true; scene.add(b); OCCLUDERS.push(b);
   }
 
   // spectators on two rows of benches along the +z wall (cosmetic: visual RNG, not the game RNG)
   const fans = [];
-  for (const [d, y] of [[0.4, 0.45], [1.0, 0.85]]) {
+  for (const [d, y] of [[0.4, 0.85], [1.0, 0.45]]) {       // the back row sits higher
     const b = new THREE.Mesh(new THREE.BoxGeometry(2 * ex - 3, y, 0.45), benchMat);
-    b.position.set(0, y / 2, ez - d); b.castShadow = true; b.receiveShadow = true; scene.add(b);
+    b.position.set(0, y / 2, ez - d); b.castShadow = true; b.receiveShadow = true; scene.add(b); OCCLUDERS.push(b);
     for (let x = -ex + 2; x < ex - 2; x += 0.6) if (vrandom() < 0.45) fans.push([x + (vrandom() - 0.5) * 0.1, y, ez - d]);
   }
   const bodies = new THREE.InstancedMesh(new THREE.CapsuleGeometry(0.19, 0.36, 3, 8), new THREE.MeshStandardMaterial({ roughness: 0.85 }), fans.length);
@@ -696,8 +699,18 @@ let reflectArmed = false;
     m4.makeTranslation(p[0], p[1] + 0.78 * h, p[2]);
     heads.setMatrixAt(i, m4);
     heads.setColorAt(i, col.setHex(skins[(vrandom() * skins.length) | 0]));
+    // the seated figure: a capsule (radius 0.19, centre 0.3 h above the seat, ±0.37 h tall) and a head (radius 0.1)
+    const cy = p[1] + 0.3 * h, hy = p[1] + 0.78 * h, outline = [];
+    for (let k = 0; k < 8; k++) { const a = (k / 8) * Math.PI * 2, dx = 0.19 * Math.cos(a), dz = 0.19 * Math.sin(a);
+      for (const y of [cy - 0.18 * h, cy + 0.18 * h]) outline.push(new THREE.Vector3(p[0] + dx, y, p[2] + dz)); }
+    outline.push(new THREE.Vector3(p[0], cy - 0.37 * h, p[2]), new THREE.Vector3(p[0], hy + 0.1, p[2]));
+    for (const [dx, dz] of [[0.1, 0], [-0.1, 0], [0, 0.1], [0, -0.1]]) outline.push(new THREE.Vector3(p[0] + dx, hy, p[2] + dz));
+    SPECTATORS.push({ id: `SPEC-${i + 1}`, i, pos: new THREE.Vector3(p[0], p[1], p[2]), height_m: hy + 0.1 - (cy - 0.37 * h), outline,
+      occ: [new THREE.Vector3(p[0], hy, p[2]), new THREE.Vector3(p[0], cy + 0.1 * h, p[2]), new THREE.Vector3(p[0], p[1] + 0.1, p[2])] });
   });
+  bodies.computeBoundingSphere(); heads.computeBoundingSphere();
   scene.add(bodies, heads);
+  SPECTATOR_MESHES.push(bodies, heads);
 })();
 
 /* ---------- net, posts, antennas, first referee's stand ---------- */
@@ -713,7 +726,7 @@ let reflectArmed = false;
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
   g.add(new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: 0x141414 })));
   const white = new THREE.MeshStandardMaterial({ color: 0xf4f4f0, roughness: 0.7 });
-  const band = (h, y) => { const m = new THREE.Mesh(new THREE.BoxGeometry(0.006, h, NET.length), white); m.position.set(0, y, 0); m.castShadow = true; g.add(m); };
+  const band = (h, y) => { const m = new THREE.Mesh(new THREE.BoxGeometry(0.006, h, NET.length), white); m.position.set(0, y, 0); m.castShadow = true; g.add(m); OCCLUDERS.push(m); };
   band(NET.topBand, top - NET.topBand / 2);
   band(NET.bottomBand, bot + NET.bottomBand / 2);
   // side bands over the sidelines, and the antennas on their outer edges: 10 cm red and white stripes
@@ -724,9 +737,9 @@ let reflectArmed = false;
   const antMat = new THREE.MeshStandardMaterial({ map: stripes, roughness: 0.4 });
   for (const s of [1, -1]) {
     const sb = new THREE.Mesh(new THREE.BoxGeometry(0.008, NET.depth, NET.sideBand), white);
-    sb.position.set(0, bot + NET.depth / 2, s * (HALF_W - NET.sideBand / 2)); g.add(sb);
+    sb.position.set(0, bot + NET.depth / 2, s * (HALF_W - NET.sideBand / 2)); g.add(sb); OCCLUDERS.push(sb);
     const a = new THREE.Mesh(new THREE.CylinderGeometry(NET.antennaR, NET.antennaR, NET.antennaLen, 8), antMat);
-    a.position.set(0, bot + NET.antennaLen / 2, s * (HALF_W + NET.antennaR)); a.castShadow = true; g.add(a);
+    a.position.set(0, bot + NET.antennaLen / 2, s * (HALF_W + NET.antennaR)); a.castShadow = true; g.add(a); OCCLUDERS.push(a);
   }
   // cables to the posts
   const cable = new THREE.BufferGeometry();
@@ -737,29 +750,30 @@ let reflectArmed = false;
   const pad = new THREE.MeshPhysicalMaterial({ color: 0x1b2f6b, roughness: 0.55, sheen: 0.4 });
   for (const s of [1, -1]) {
     const post = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, NET.postH, 16), steel);
-    post.position.set(0, NET.postH / 2, s * NET.postZ); post.castShadow = true; g.add(post);
+    post.position.set(0, NET.postH / 2, s * NET.postZ); post.castShadow = true; g.add(post); OCCLUDERS.push(post);
     const pp = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 1.9, 20), pad);
-    pp.position.set(0, 0.95, s * NET.postZ); pp.castShadow = true; pp.receiveShadow = true; g.add(pp);
+    pp.position.set(0, 0.95, s * NET.postZ); pp.castShadow = true; pp.receiveShadow = true; g.add(pp); OCCLUDERS.push(pp);
   }
   // first referee's stand behind the +z post: platform, legs, front rail, steps on the far side
   const frame = new THREE.MeshStandardMaterial({ color: 0x9aa0a8, roughness: 0.4, metalness: 0.6 });
   const plat = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.05, 0.6), frame);
-  plat.position.set(0, STAND.y - 0.025, STAND.z); plat.castShadow = true; plat.receiveShadow = true; g.add(plat);
+  plat.position.set(0, STAND.y - 0.025, STAND.z); plat.castShadow = true; plat.receiveShadow = true; g.add(plat); OCCLUDERS.push(plat);
   for (const lx of [-0.32, 0.32]) for (const lz of [-0.27, 0.27]) {
     const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, STAND.y, 8), frame);
-    leg.position.set(lx, STAND.y / 2, STAND.z + lz); leg.castShadow = true; g.add(leg);
+    leg.position.set(lx, STAND.y / 2, STAND.z + lz); leg.castShadow = true; g.add(leg); OCCLUDERS.push(leg);
   }
   const rail = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.04, 0.04), frame);
-  rail.position.set(0, STAND.y + 0.95, STAND.z - 0.3); g.add(rail);
+  rail.position.set(0, STAND.y + 0.95, STAND.z - 0.3); g.add(rail); OCCLUDERS.push(rail);
   for (const lx of [-0.33, 0.33]) {
     const up = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.95, 8), frame);
-    up.position.set(lx, STAND.y + 0.475, STAND.z - 0.3); g.add(up);
+    up.position.set(lx, STAND.y + 0.475, STAND.z - 0.3); g.add(up); OCCLUDERS.push(up);
   }
   for (let k = 1; k <= 3; k++) {
     const st = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.04, 0.22), frame);
-    st.position.set(0, (k * STAND.y) / 4, STAND.z + 0.3 + (4 - k) * 0.2); st.castShadow = true; g.add(st);
+    st.position.set(0, (k * STAND.y) / 4, STAND.z + 0.3 + (4 - k) * 0.2); st.castShadow = true; g.add(st); OCCLUDERS.push(st);
   }
   scene.add(g);
+  scene.updateMatrixWorld(true);                          // static: world matrices for the occlusion tests from the start
 })();
 
 /* ---------- ball: panelled synthetic leather ---------- */
@@ -2403,9 +2417,12 @@ function projectPt(cam, w, h, v, out) {
   out[1] = ((1 - tP.y) / 2) * h;
   return out;
 }
-function occluded(cam, point, selfPid) {
+// What lies between the camera and a point: 2 = hidden (by another person's body, a spectator, a post, the stand,
+// furniture, or the net's bands and antennas), 1 = seen through the net's mesh (partly hidden), 0 = clear.
+const NET_MESH = { y0: NET_H - NET.depth + NET.bottomBand, y1: NET_H - NET.topBand, z: NET.length / 2 };
+function occluded(cam, point, selfPid, selfSpec = -1) {
   const dir = tR.subVectors(point, cam.position), dist = dir.length();
-  if (dist < 0.1) return false;
+  if (dist < 0.1) return 0;
   dir.multiplyScalar(1 / dist);
   ray.set(cam.position, dir);
   ray.near = 0; ray.far = dist - 0.06;
@@ -2415,12 +2432,42 @@ function occluded(cam, point, selfPid) {
     const c = tC2.set(q.pos.x, q.baseY + q.jumpY + q.s, q.pos.z).sub(cam.position);
     const along = c.dot(dir);
     if (along < -1.2 || along > ray.far + 1.2 || c.lengthSq() - along * along > 1.3 * 1.3) continue;
-    if (ray.intersectObjects(q.rig.meshes, false).length) return true;
+    if (ray.intersectObjects(q.rig.meshes, false).length) return 2;
   }
-  return false;
+  if (ray.intersectObjects(OCCLUDERS, false).length) return 2;
+  if (Math.max(cam.position.z, point.z) > HALL_Z - 1.7) {   // the spectators sit along the +z wall
+    for (const hit of ray.intersectObjects(SPECTATOR_MESHES, false)) if (hit.instanceId !== selfSpec) return 2;
+  }
+  const cx = cam.position.x, px = point.x;
+  if (cx * px < 0) {                                       // the line of sight crosses the net's plane
+    const u = cx / (cx - px), y = lerp(cam.position.y, point.y, u), z = lerp(cam.position.z, point.z, u);
+    if (Math.abs(z) <= NET_MESH.z && y >= NET_MESH.y0 && y <= NET_MESH.y1) return 1;
+  }
+  return 0;
+}
+// A spectator's label in one camera: box around the seated figure's outline, depth, occlusion.
+function spectatorLabel(sp, cam, w, h, clip) {
+  const pt = [0, 0, 0];
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, dsum = 0, n = 0;
+  for (const v of sp.outline) {
+    projectPt(cam, w, h, v, pt);
+    if (pt[2] <= cam.near) continue;
+    x0 = Math.min(x0, pt[0]); y0 = Math.min(y0, pt[1]); x1 = Math.max(x1, pt[0]); y1 = Math.max(y1, pt[1]); dsum += pt[2]; n++;
+  }
+  const track = bodies.length + sp.i;
+  if (n < sp.outline.length) return { id: sp.id, track, in_frame: false };   // partly behind the camera: not labelled
+  const [cx0, cy0, cx1, cy1] = clip(x0, y0, x1, y1);
+  const inFrame = cx1 - cx0 > 1 && cy1 - cy0 > 1;
+  let hid = 0, net = 0;
+  if (inFrame) for (const v of sp.occ) { const o = occluded(cam, v, -1, sp.i); if (o === 2) hid++; else if (o === 1) net++; }
+  return {
+    id: sp.id, track, in_frame: inFrame, truncated: inFrame && (cx0 !== x0 || cy0 !== y0 || cx1 !== x1 || cy1 !== y1),
+    bbox: inFrame ? [r1(cx0), r1(cy0), r1(cx1 - cx0), r1(cy1 - cy0)] : null, bbox_unclipped: [r1(x0), r1(y0), r1(x1 - x0), r1(y1 - y0)],
+    depth_m: r4(dsum / n), occlusion: r4(hid / sp.occ.length), net_occlusion: r4(net / sp.occ.length),
+  };
 }
 function annotate(cam, w, h, fy) {
-  const pt = [0, 0, 0], near = cam.near, out = { players: [], referees: [], ball: null };
+  const pt = [0, 0, 0], near = cam.near, out = { players: [], referees: [], spectators: [], ball: null };
   const clip = (x0, y0, x1, y1) => [clamp(x0, 0, w), clamp(y0, 0, h), clamp(x1, 0, w), clamp(y1, 0, h)];
   for (const p of bodies) {
     const list = p.ref ? out.referees : out.players;
@@ -2439,12 +2486,12 @@ function annotate(cam, w, h, fy) {
     x0 -= pad; y0 -= pad; x1 += pad; y1 += pad * 0.4;
     const [cx0, cy0, cx1, cy1] = clip(x0, y0, x1, y1);
     const inFrame = cx1 - cx0 > 1 && cy1 - cy0 > 1;
-    let occ = 0;
-    if (inFrame) for (const k of OCC_KPS) if (occluded(cam, p.rig.kp[k].getWorldPosition(tW), p.idx)) occ++;
+    let occ = 0, net = 0;
+    if (inFrame) for (const k of OCC_KPS) { const o = occluded(cam, p.rig.kp[k].getWorldPosition(tW), p.idx); if (o === 2) occ++; else if (o === 1) net++; }
     list.push({
       id: p.id, track: p.idx, in_frame: inFrame, truncated: inFrame && (cx0 !== x0 || cy0 !== y0 || cx1 !== x1 || cy1 !== y1),
       bbox: inFrame ? [r1(cx0), r1(cy0), r1(cx1 - cx0), r1(cy1 - cy0)] : null, bbox_unclipped: [r1(x0), r1(y0), r1(x1 - x0), r1(y1 - y0)],
-      depth_m: r4(depth), occlusion: occ / OCC_KPS.length, keypoints_2d: kp2,
+      depth_m: r4(depth), occlusion: occ / OCC_KPS.length, net_occlusion: net / OCC_KPS.length, keypoints_2d: kp2,
     });
   }
   projectPt(cam, w, h, BALL.pos, pt);
@@ -2452,8 +2499,11 @@ function annotate(cam, w, h, fy) {
     const rp = (fy * BALL_R) / pt[2];
     const [cx0, cy0, cx1, cy1] = clip(pt[0] - rp, pt[1] - rp, pt[0] + rp, pt[1] + rp);
     const inFrame = cx1 - cx0 > 0.5 && cy1 - cy0 > 0.5;
-    out.ball = { in_frame: inFrame, center: [r1(pt[0]), r1(pt[1])], radius_px: r1(rp), bbox: [r1(cx0), r1(cy0), r1(cx1 - cx0), r1(cy1 - cy0)], depth_m: r4(pt[2]), occluded: inFrame ? occluded(cam, BALL.pos, -1) : null };
+    const o = inFrame ? occluded(cam, BALL.pos, -1) : null;
+    out.ball = { in_frame: inFrame, center: [r1(pt[0]), r1(pt[1])], radius_px: r1(rp), bbox: [r1(cx0), r1(cy0), r1(cx1 - cx0), r1(cy1 - cy0)], depth_m: r4(pt[2]),
+                 occluded: inFrame ? o === 2 : null, behind_net: inFrame ? o === 1 : null };
   } else out.ball = { in_frame: false };
+  for (const sp of SPECTATORS) out.spectators.push(spectatorLabel(sp, cam, w, h, clip));
   return out;
 }
 function cameraState(i, withAnnotations) {
@@ -2491,11 +2541,13 @@ function snapshot(frame, withAnnotations) {
    MQTT publisher (MQTT over WebSockets)
    ========================================================= */
 const topic = (t) => `${MQ.prefix}/${t}`;
+const spectatorInfo = (sp) => ({ id: sp.id, track: bodies.length + sp.i, seat: v3(sp.pos), height_m: r4(sp.height_m) });
 function statusPayload(online) {
   return {
     online, session: SESSION, seed: SEED, rate_hz: MQ.rate, recording: REC.active,
     teams: TEAMS.map((t, ti) => ({ short: t.short, name: t.name, players: teamOf(ti).map((p) => p.id) })),
     referees: refs.map((r) => r.id),
+    spectators: SPECTATORS.map(spectatorInfo),
     cameras: cams.map((c, i) => ({ id: i + 1, name: c.name })),
   };
 }
@@ -2768,8 +2820,9 @@ function manifest(frames, videoNames) {
     },
     keypoints: KP_NAMES,
     keypoint_visibility: { 0: 'behind the camera', 1: 'in front of the camera but outside the image', 2: 'inside the image (self-occlusion not tested)' },
-    occlusion: 'Fraction of head, pelvis and both knees hidden from the camera by other players\' and referees\' bodies. The net, posts, referee stand, furniture and spectators are not tested.',
+    occlusion: 'occlusion: the fraction of a person\'s test points (head, pelvis, both knees; a spectator\'s head, chest and lap) hidden from the camera by another person, a spectator, a post or its padding, the referee stand, the scorer\'s table, chairs and benches, or the net\'s bands and antennas. net_occlusion: the fraction seen only through the net\'s mesh (partly hidden). The ball: occluded and behind_net likewise. Self-occlusion is not tested.',
     referees: refs.map((r) => ({ id: r.id, track: r.idx, role: r.role, height_m: r4(1.98 * r.s) })),
+    spectators: SPECTATORS.map(spectatorInfo),
     teams: TEAMS.map((t, ti) => ({ name: t.name, short: t.short, court_side: SIDE[ti], players: teamOf(ti).map((p) => ({ id: p.id, track: p.idx, number: p.num, role: p.role, libero: p.libero, height_m: r4(1.98 * p.s) })) })),
     cameras: REC.tracks.map((t, k) => ({ id: t.cam + 1, name: cams[t.cam].name, file: videoNames[k], width: t.w, height: t.h, codec: t.codec })),
     files: { groundtruth: 'groundtruth.jsonl', events: 'events.jsonl' },
@@ -2922,6 +2975,7 @@ window.volleyframe = {
   },
   pose() { return players.map(playerState); },
   referees() { return refs.map(refState); },
+  spectators() { return SPECTATORS.map(spectatorInfo); },
   snapshot(withAnnotations = true) { return snapshot(Math.floor(GM.simTime * MQ.rate), withAnnotations); },   // a groundtruth.jsonl line for now
   events() { const out = eventLog || []; eventLog = []; return out; },   // events since the last call (first call starts logging)
   profile() {
